@@ -67,8 +67,9 @@ class WalkService : Service(), LocationListener {
         val kept = tracker.add(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 20f, l.elapsedRealtimeNanos / 1_000_000)
         live.value = live.value?.copy(meters = tracker.meters, moving = tracker.movingSeconds, kcal = tracker.burned, speed = tracker.speed, fixed = true)
         if (!kept) return
+        val lat = tracker.lat; val lon = tracker.lon
         val now = w.copy(seconds = tracker.movingSeconds.toLong(), meters = tracker.meters, kcal = tracker.burned); walk = now
-        scope.launch(Dispatchers.IO) { app.store.addPoint(Point(walk = w.id, lat = l.latitude, lon = l.longitude)); app.store.progress(w.id, now.seconds, now.meters, now.kcal) }
+        scope.launch(Dispatchers.IO) { app.store.addPoint(Point(walk = w.id, lat = lat, lon = lon)); app.store.progress(w.id, now.seconds, now.meters, now.kcal) }
         getSystemService(android.app.NotificationManager::class.java).notify(1, note("walk", "হাঁটা চলছে", "${km(now.meters)} · ${bn(now.kcal.toInt())} ক্যালরি"))
     }
     override fun onProviderDisabled(p: String) { live.value = live.value?.copy(gpsOff = true) }

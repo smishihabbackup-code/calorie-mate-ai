@@ -13,12 +13,16 @@ class CalcTest {
     @Test fun steadyWalk() { // 30 min at 5 km/h with 4 m of noise
         val t = Tracker(70.0); val r = Random(1); var at = 0L; var m = 0.0
         while (at <= 1800_000) { t.add(23.0 + (m + r.nextGaussian() * 1.5) * perMeter, 90.0 + r.nextGaussian() * 1.5 * perMeter, 8f, at); at += 2000; m += 5000.0 / 1800 * 1 }
-        assertEquals(2500.0, t.meters, 200.0); assertEquals(1800.0, t.movingSeconds, 60.0); assertEquals(133.0, t.burned, 16.0)
+        assertEquals(2500.0, t.meters, 100.0); assertEquals(1800.0, t.movingSeconds, 60.0); assertEquals(133.0, t.burned, 16.0)
     }
     @Test fun standingStillIsNotAWalk() {
         val t = Tracker(70.0); val r = Random(2)
         for (i in 0..900) t.add(23.0 + r.nextGaussian() * 2 * perMeter, 90.0 + r.nextGaussian() * 2 * perMeter, 12f, i * 2000L)
         assertTrue("drift ${t.meters}", t.meters < 60)
+    }
+    @Test fun aRideIsNotCounted() {
+        val t = Tracker(70.0); for (i in 0..60) t.add(23.0 + i * 30 * perMeter, 90.0, 5f, i * 2000L) // 54 km/h
+        assertTrue("ride ${t.meters}", t.meters < 20)
     }
     @Test fun jumpsAndPoorFixesIgnored() {
         val t = Tracker(70.0)

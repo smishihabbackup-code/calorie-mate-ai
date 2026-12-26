@@ -31,30 +31,43 @@ fun metersBetween(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Doubl
     return 2 * 6371000 * asin(min(1.0, sqrt(h)))
 }
 
-/** Turns noisy GPS fixes into distance, moving time and calories. Standing still and jumps add nothing. */
+/**
+ * Turns noisy GPS fixes into distance, moving time and calories. Fixes are smoothed first and only a move clearly
+ * larger than the noise counts, so standing still adds next to nothing and noise does not lengthen a walk.
+ */
 class Tracker(private val kg: Double) {
-    data class Fix(val lat: Double, val lon: Double, val at: Long)
+    private class Fix(val lat: Double, val lon: Double, val at: Long)
     var meters = 0.0; private set
     var movingSeconds = 0.0; private set
     var burned = 0.0; private set
     var speed = 0.0; private set // smoothed, m/s
+    var lat = 0.0; private set // smoothed position
+    var lon = 0.0; private set
+    private var raw: Fix? = null
     private var last: Fix? = null
     private var jumps = 0
 
-    /** @return true when the point belongs to the route. */
-    fun add(lat: Double, lon: Double, accuracy: Float, at: Long): Boolean {
+    /** @return true when the smoothed position has become a new point of the route. */
+    fun add(newLat: Double, newLon: Double, accuracy: Float, at: Long): Boolean {
         if (accuracy > 30f) return false
-        val now = Fix(lat, lon, at)
-        val from = last ?: run { last = now; return true }
-        val dt = (at - from.at) / 1000.0
-        if (dt <= 0) return false
-        val d = metersBetween(from.lat, from.lon, lat, lon); val v = d / dt
-        if (v > 7) { if (++jumps >= 4) { last = now; jumps = 0 }; return false }
-        jumps = 0
-        if (d < max(4.0, min(accuracy, 15f) * 0.6)) { if (dt > 12) speed = 0.0; return false }
-        last = now
-        if (v < 0.35) { speed = 0.0; return false } // drift while standing
-        speed = if (speed == 0.0) v else speed * 0.7 + v * 0.3
+        val now = Fix(newLat, newLon, at); val before = raw; val from = last
+        if (before == null || from == null) { raw = now; last = now; lat = newLat; lon = newLon; return true }
+        val gap = (at - before.at) / 1000.0
+        if (gap <= 0) return false
+        if (metersBetween(before.lat, before.lon, newLat, newLon) / gap > 7 + accuracy / gap) {
+            // A ride or a wild fix. If it lasts, go on from the new place without counting the way there.
+            if (++jumps >= 4) { raw = now; last = now; lat = newLat; lon = newLon; jumps = 0; speed = 0.0 }
+            return false
+        }
+        jumps = 0; raw = now
+        val a = 1 - 0.65.pow(gap / 2)
+        lat += a * (newLat - lat); lon += a * (newLon - lon)
+        val d = metersBetween(from.lat, from.lon, lat, lon); val dt = (at - from.at) / 1000.0
+        if (d < max(8.0, min(accuracy, 20f).toDouble())) { if (dt > 30) speed = 0.0; return false }
+        last = Fix(lat, lon, at)
+        val v = d / dt
+        if (v < 0.5) { speed = 0.0; return false } // drift while standing
+        speed = if (speed == 0.0) v else speed * 0.6 + v * 0.4
         meters += d; movingSeconds += dt; burned += kcal(walkMet(speed * 3.6), kg, dt)
         return true
     }
