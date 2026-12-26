@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +74,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Main() {
-    val ctx = LocalContext.current; val app = ctx.app; val scope = rememberCoroutineScope(); val bar = remember { SnackbarHostState() }
+    val ctx = LocalContext.current; val app = ctx.app; val scope = rememberCoroutineScope(); val bar = remember { SnackbarHostState() }; val focus = LocalFocusManager.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val today by produceState(LocalDate.now()) { while (true) { delay(20_000); value = LocalDate.now() } }
     var back by rememberSaveable { mutableIntStateOf(0) } // days before today
@@ -91,9 +92,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LaunchedEffect(tab) { focus.clearFocus() }
+        key(tab) { LazyColumn(Modifier.padding(pad).fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (tab) { 0 -> today(day, back, { back = it }, { tab = it }); 1 -> item(key = "food") { FoodTab(day, back, say) { tab = 0 } }; 2 -> item(key = "walk") { WalkTab(say) }; else -> item(key = "set") { SettingsTab(say) } }
-        }
+        } }
     }
 }
 private fun connect(app: App, p: Pair, say: (String) -> Unit) { app.scope.launch { try { Khata(p).hello(); app.prefs.pair = p; app.prefs.problem.value = ""; app.store.bumpAll(); app.sync(); say("খাতার সাথে যুক্ত হয়েছে") } catch (e: Exception) { say(e.message ?: "যুক্ত করা যায়নি।") } } }
@@ -193,7 +195,9 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
     var meal by rememberSaveable { mutableStateOf(LocalTime.now().hour.let { MEALS[if (it in 4..10) 0 else if (it in 11..15) 1 else if (it in 16..18) 2 else 3] }) }
     var text by rememberSaveable { mutableStateOf("") }; var asked by remember { mutableStateOf("") }; var items by remember { mutableStateOf<List<Item>>(emptyList()) }; var busy by remember { mutableStateOf(false) }; var problem by remember { mutableStateOf("") }; var remembered by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     fun ask(fresh: Boolean) {
+        focus.clearFocus()
         val t = text.trim(); if (t.isEmpty()) { problem = "কী খেয়েছেন লিখুন।"; return }
         busy = true; problem = ""
         scope.launch {
@@ -292,20 +296,21 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
     val ctx = LocalContext.current; val app = ctx.app; val p = app.prefs; val paired by p.paired.collectAsState(); val problem by p.problem.collectAsState(); val waiting by remember { app.store.waiting() }.collectAsStateWithLifecycle(0)
     var kg by remember { mutableStateOf(if (p.kg > 0) "%.1f".format(java.util.Locale.US, p.kg).removeSuffix(".0") else "") }; var goal by remember { mutableStateOf(if (p.goal > 0) p.goal.toString() else "") }; var glasses by remember { mutableStateOf(p.glasses.toString()) }
     var steps by remember { mutableStateOf(p.countSteps) }; var code by remember { mutableStateOf("") }; var cut by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     fun turnSteps(on: Boolean) { p.countSteps = on; steps = on; if (on) StepService.start(ctx) else StepService.stop(ctx) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (ctx.canCountSteps) turnSteps(true) else say("কদম গুনতে Physical activity-র অনুমতি লাগবে।") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Big("সেটিংস")
         Leaf("আপনার মাপ", Icons.Outlined.MonitorWeight) {
             NumberField(kg, "ওজন, কেজি", Modifier.fillMaxWidth(), true) { kg = it }; NumberField(goal, "দিনে কত ক্যালরি খেতে চান (না দিলেও চলে)", Modifier.fillMaxWidth()) { goal = it }; NumberField(glasses, "দিনে কত গ্লাস পানি", Modifier.fillMaxWidth()) { glasses = it }
-            Button({ val w = kg.toDoubleOrNull() ?: 0.0; if (w !in 25.0..300.0) say("ওজনটা কেজিতে ঠিক করে লিখুন।") else { p.kg = w; p.goal = min(goal.toIntOrNull() ?: 0, 9999); p.glasses = (glasses.toIntOrNull() ?: 8).coerceIn(1, 30); app.change(LocalDate.now().toString()) {}; say("সেভ হয়েছে") } }) { Text("সেভ করুন") }
+            Button({ val w = kg.toDoubleOrNull() ?: 0.0; if (w !in 25.0..300.0) say("ওজনটা কেজিতে ঠিক করে লিখুন।") else { p.kg = w; p.goal = min(goal.toIntOrNull() ?: 0, 9999); p.glasses = (glasses.toIntOrNull() ?: 8).coerceIn(1, 30); app.change(LocalDate.now().toString()) {}; focus.clearFocus(); say("সেভ হয়েছে") } }) { Text("সেভ করুন") }
         }
         Leaf("আমার খাতা", Icons.Outlined.MenuBook) {
             if (paired) {
                 Text(if (problem.isNotEmpty()) problem else if (waiting > 0) "${bn(waiting)} দিনের হিসাব পাঠানো বাকি" else "যুক্ত আছে, সব হিসাব পাঠানো হয়েছে", color = if (problem.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button({ app.sync(); say("পাঠানো হচ্ছে") }) { Text("এখনই পাঠান") }; OutlinedButton({ cut = true }) { Text("সংযোগ কাটুন") } }
             } else {
-                Soft("এই ফোনেই খাতা খুলে সেটিংস → ক্যালরি অ্যাপ → “এই ফোন যুক্ত করুন” চাপুন। কাজ না হলে সেখানকার কোডটা কপি করে এখানে বসান।")
+                Soft("এই ফোনেই খাতা খুলে সেটিংস → ক্যালরি অ্যাপ → “অ্যাপ যুক্ত করুন” চাপুন। কাজ না হলে সেখানকার কোডটা কপি করে এখানে বসান।")
                 OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("সংযোগের কোড") }, singleLine = true)
                 Button({ readCode(code)?.let { offered.value = it; code = "" } ?: say("কোডটা ঠিক নয়। খাতা থেকে আবার কপি করুন।") }, enabled = code.isNotBlank()) { Text("যুক্ত করুন") }
             }

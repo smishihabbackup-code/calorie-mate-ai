@@ -11,7 +11,7 @@ android {
     defaultConfig {
         // Different from the first starter build, so both can sit on one phone.
         applicationId = "com.caloriemate.daily"
-        minSdk = 26
+        minSdk = 27
         targetSdk = 35
         versionCode = 1
         versionName = "2.0"
