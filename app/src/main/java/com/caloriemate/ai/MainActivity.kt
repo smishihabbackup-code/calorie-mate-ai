@@ -1,139 +1,323 @@
 package com.caloriemate.ai
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.caloriemate.ai.data.*
-import com.caloriemate.ai.network.*
-import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.LocalTime
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
-private val Green = Color(0xFF176B4D)
-private val Pale = Color(0xFFF3F7F4)
+private val Light = lightColorScheme(primary = Color(0xFFA61C28), onPrimary = Color.White, background = Color(0xFFF4F2F3), onBackground = Color(0xFF211A1B), surface = Color(0xFFF4F2F3), onSurface = Color(0xFF211A1B),
+    onSurfaceVariant = Color(0xFF655A5C), surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color.White, surfaceContainerLow = Color.White, outline = Color(0xFF8C7F82), outlineVariant = Color(0xFFE0D8DA), secondaryContainer = Color(0xFFF9E9EA), onSecondaryContainer = Color(0xFFA61C28), error = Color(0xFFA61C28), tertiary = Color(0xFF1D7F4E))
+private val Dark = darkColorScheme(primary = Color(0xFFF59AA0), onPrimary = Color(0xFF3A0A0F), background = Color(0xFF141112), onBackground = Color(0xFFF1EBEC), surface = Color(0xFF141112), onSurface = Color(0xFFF1EBEC),
+    onSurfaceVariant = Color(0xFFB3A6A9), surfaceContainer = Color(0xFF1F1A1C), surfaceContainerHigh = Color(0xFF1F1A1C), surfaceContainerHighest = Color(0xFF1F1A1C), surfaceContainerLow = Color(0xFF1F1A1C), outline = Color(0xFF8C7F82), outlineVariant = Color(0xFF3A3134), secondaryContainer = Color(0xFF351D21), onSecondaryContainer = Color(0xFFF59AA0), error = Color(0xFFF59AA0), tertiary = Color(0xFF4FBF86))
+private val Cloth = Color(0xFFA61C28)
+
+/** A pairing code that came in through a link and waits for the owner's yes. */
+private val offered = MutableStateFlow<Pair?>(null)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val dao = AppDatabase.get(this).foodDao()
-        val settings = ApiSettings(this)
-        setContent { MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Pale)) { CalorieMateApp(dao, settings) } }
+        if (savedInstanceState == null) take(intent)
+        // A walk cut short by the system or a flat battery keeps what it had.
+        if (WalkService.live.value == null) app.scope.launch { app.store.openWalks().forEach { app.store.close(it) } }
+        setContent { MaterialTheme(if (isSystemInDarkTheme()) Dark else Light) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Main() } } }
     }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
+    override fun onStart() { super.onStart(); StepService.start(this); app.sync() }
+    private fun take(i: Intent?) { i?.data?.takeIf { it.scheme == "caloriemate" }?.getQueryParameter("c")?.let { offered.value = readCode(it) } }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CalorieMateApp(dao: FoodDao, settings: ApiSettings) {
-    val scope = rememberCoroutineScope()
-    val todayStart = remember { LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
-    val tomorrow = remember { LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
-    val entries by dao.entriesBetween(todayStart, tomorrow).collectAsState(initial = emptyList())
-    var tab by remember { mutableStateOf(0) }
-    var foodText by remember { mutableStateOf("") }
-    var meal by remember { mutableStateOf("Breakfast") }
-    var target by remember { mutableIntStateOf(2000) }
-    var proteinTarget by remember { mutableIntStateOf(100) }
-    var result by remember { mutableStateOf<NutritionResult?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    var showSettings by remember { mutableStateOf(false) }
-    var apiUrl by remember { mutableStateOf(settings.baseUrl) }
-    var apiKey by remember { mutableStateOf(settings.apiKey) }
-    var model by remember { mutableStateOf(settings.model) }
-    val calories = entries.sumOf { it.calories }
-    val protein = entries.sumOf { it.protein }
-    val carbs = entries.sumOf { it.carbs }
-    val fat = entries.sumOf { it.fat }
-
-    Scaffold(topBar = {
-        TopAppBar(title = { Column { Text("CalorieMate AI", fontWeight = FontWeight.Bold); Text("আপনার প্রতিদিনের পুষ্টি সঙ্গী", fontSize = 11.sp, color = Color.Gray) } }, actions = { TextButton(onClick = { showSettings = true }) { Text("API Settings") } })
-    }, bottomBar = {
-        NavigationBar { NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("⌂") }, label = { Text("আজকের হিসাব") }); NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("＋") }, label = { Text("খাবার যোগ") }) }
-    }) { padding ->
-        if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Custom AI API Settings") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(apiUrl, { apiUrl = it }, label = { Text("API URL") }, singleLine = true)
-                OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API Key") }, singleLine = true)
-                OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true)
-                Text("OpenAI-compatible Chat Completions endpoint ব্যবহার করুন। API Key ডিভাইসে encrypted storage-এ রাখা হয়।", fontSize = 12.sp, color = Color.Gray)
+@Composable fun Main() {
+    val ctx = LocalContext.current; val app = ctx.app; val scope = rememberCoroutineScope(); val bar = remember { SnackbarHostState() }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val today by produceState(LocalDate.now()) { while (true) { delay(20_000); value = LocalDate.now() } }
+    var back by rememberSaveable { mutableIntStateOf(0) } // days before today
+    val day = today.minusDays(back.toLong())
+    val say: (String) -> Unit = { scope.launch { bar.currentSnackbarData?.dismiss(); bar.showSnackbar(it) } }
+    val offer by offered.collectAsState()
+    offer?.let { p ->
+        AlertDialog({ offered.value = null }, title = { Text("খাতার সাথে যুক্ত করবেন?") }, text = { Text("প্রতিদিনের হিসাব এনক্রিপ্ট হয়ে এই ঠিকানায় যাবে:\n${p.url.substringAfter("://")}") },
+            confirmButton = { TextButton({ offered.value = null; connect(app, p, say) }) { Text("যুক্ত করুন") } }, dismissButton = { TextButton({ offered.value = null }) { Text("না, থাক") } })
+    }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(bar) }, bottomBar = {
+        NavigationBar(containerColor = Cloth) {
+            listOf("আজ" to Icons.Outlined.Today, "খাবার" to Icons.Outlined.Restaurant, "হাঁটা" to Icons.AutoMirrored.Outlined.DirectionsWalk, "সেটিংস" to Icons.Outlined.Settings).forEachIndexed { i, (t, ic) ->
+                NavigationBarItem(tab == i, { tab = i }, { Icon(ic, null) }, label = { Text(t, fontSize = 14.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Cloth, indicatorColor = Color.White, selectedTextColor = Color.White, unselectedIconColor = Color.White, unselectedTextColor = Color.White))
             }
-        }, confirmButton = { TextButton(onClick = { settings.baseUrl = apiUrl; settings.apiKey = apiKey; settings.model = model; showSettings = false; message = "API settings সংরক্ষিত হয়েছে" }) { Text("Save") } }, dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Cancel") } })
-
-        if (tab == 0) LazyColumn(Modifier.padding(padding).fillMaxSize().background(Pale).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Green), shape = RoundedCornerShape(22.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                        Text("আজকের ক্যালরি গ্রহণ", color = Color.White.copy(alpha = .8f))
-                        Text("$calories kcal", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                        LinearProgressIndicator(progress = { (calories.toFloat() / target).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), color = Color(0xFFB9E7CB), trackColor = Color.White.copy(alpha = .25f))
-                        Text("লক্ষ্য: $target kcal  •  বাকি: ${(target - calories).coerceAtLeast(0)} kcal", color = Color.White)
-                    }
-                }
-            }
-            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { MacroCard("Protein", "${"%.1f".format(protein)}g", Modifier.weight(1f)); MacroCard("Carbs", "${"%.1f".format(carbs)}g", Modifier.weight(1f)); MacroCard("Fat", "${"%.1f".format(fat)}g", Modifier.weight(1f)) } }
-            item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("আজকের খাবার", fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick = { tab = 1 }) { Icon(Icons.Default.Add, null); Text("যোগ করুন") } } }
-            if (entries.isEmpty()) item { Text("আজ এখনো কোনো খাবার যোগ করেননি। ‘খাবার যোগ’ থেকে শুরু করুন।", color = Color.Gray) }
-            items(entries, key = { it.id }) { entry ->
-                Card(shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(entry.foodName, fontWeight = FontWeight.SemiBold); Text("${entry.mealType} • ${entry.quantity}", fontSize = 12.sp, color = Color.Gray); Text("P ${entry.protein}g  C ${entry.carbs}g  F ${entry.fat}g", fontSize = 11.sp, color = Color.Gray) }
-                    Text("${entry.calories} kcal", color = Green, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { scope.launch { dao.delete(entry.id) } }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Gray) }
-                } }
-            }
-            item { OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("লক্ষ্য ও API Settings") } }
-        } else Column(Modifier.padding(padding).fillMaxSize().background(Pale).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("খাবার যোগ করুন", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("খাবারের নাম ও পরিমাণ লিখুন। উদাহরণ: ২ কাপ ভাত, ১ পিস পাঙাশ মাছ, ১০০ গ্রাম ছোলা ভুনা।", color = Color.Gray)
-            OutlinedTextField(foodText, { foodText = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text("আজ কী খেয়েছেন?") }, placeholder = { Text("বাংলা বা English-এ লিখুন...") })
-            var expanded by remember { mutableStateOf(false) }
-            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
-                OutlinedTextField(meal, {}, readOnly = true, modifier = Modifier.menuAnchor().fillMaxWidth(), label = { Text("Meal") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) })
-                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { listOf("Breakfast", "Lunch", "Dinner", "Snacks").forEach { DropdownMenuItem(text = { Text(it) }, onClick = { meal = it; expanded = false }) } }
-            }
-            Button(onClick = {
-                if (foodText.isBlank()) { message = "খাবারের নাম লিখুন"; return@Button }
-                loading = true; message = "AI হিসাব করছে..."; result = null
-                scope.launch {
-                    try { result = withContext(Dispatchers.IO) { AiFoodClient(settings).estimate(foodText) }; message = "হিসাব তৈরি হয়েছে—যাচাই করে Save করুন" }
-                    catch (e: Exception) { message = e.message ?: "AI request ব্যর্থ হয়েছে" }
-                    finally { loading = false }
-                }
-            }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White) else Text("AI দিয়ে ক্যালরি হিসাব করুন") }
-            if (message.isNotBlank()) Text(message, color = if (result != null) Green else Color.Gray, fontSize = 13.sp)
-            result?.let { r ->
-                Card(shape = RoundedCornerShape(18.dp)) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(r.foodName, fontWeight = FontWeight.Bold, fontSize = 18.sp); Text(r.quantity, color = Color.Gray, fontSize = 12.sp)
-                    Text("${r.calories} kcal", color = Green, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                    Text("Protein ${r.protein}g  •  Carbs ${r.carbs}g  •  Fat ${r.fat}g")
-                    if (r.advice.isNotBlank()) Text("AI পরামর্শ: ${r.advice}", fontSize = 13.sp)
-                    Button(onClick = { scope.launch { dao.insert(FoodEntry(foodName = r.foodName, mealType = meal, quantity = r.quantity, calories = r.calories, protein = r.protein, carbs = r.carbs, fat = r.fat)); foodText = ""; result = null; message = "খাবার সংরক্ষণ করা হয়েছে"; tab = 0 } }, modifier = Modifier.fillMaxWidth()) { Text("রেকর্ড Save করুন") }
-                } }
-            }
+        }
+    }) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (tab) { 0 -> today(day, back, { back = it }, { tab = it }); 1 -> item(key = "food") { FoodTab(day, back, say) { tab = 0 } }; 2 -> item(key = "walk") { WalkTab(say) }; else -> item(key = "set") { SettingsTab(say) } }
         }
     }
 }
+private fun connect(app: App, p: Pair, say: (String) -> Unit) { app.scope.launch { try { Khata(p).hello(); app.prefs.pair = p; app.prefs.problem.value = ""; app.store.bumpAll(); app.sync(); say("খাতার সাথে যুক্ত হয়েছে") } catch (e: Exception) { say(e.message ?: "যুক্ত করা যায়নি।") } } }
 
-@Composable
-private fun MacroCard(title: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier, shape = RoundedCornerShape(14.dp)) { Column(Modifier.padding(12.dp)) { Text(title, color = Color.Gray, fontSize = 11.sp); Text(value, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Green) } }
+/* ---------- pieces ---------- */
+
+@Composable fun Leaf(title: String? = null, icon: ImageVector? = null, end: @Composable () -> Unit = {}, body: @Composable ColumnScope.() -> Unit) = Card(Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        if (title != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { if (icon != null) { Icon(icon, null, Modifier.size(20.dp), MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)) }; Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 17.sp); end() }
+        body()
+    }
+}
+@Composable fun Soft(t: String, m: Modifier = Modifier) = Text(t, m, MaterialTheme.colorScheme.onSurfaceVariant, 15.sp, lineHeight = 22.sp)
+@Composable fun Big(t: String) = Text(t, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+@Composable fun Line(title: String, sub: String, end: String, drop: (() -> Unit)? = null) = Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) { Text(title, fontSize = 16.sp); if (sub.isNotBlank()) Soft(sub) }
+    Text(end, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    if (drop != null) IconButton(drop) { Icon(Icons.Outlined.Close, "$title সরান", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+}
+@Composable fun Choice(list: List<String>, on: String, pick: (String) -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) { list.forEach { FilterChip(it == on, { pick(it) }, { Text(it, Modifier.fillMaxWidth(), fontSize = 15.sp, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }, Modifier.weight(1f).heightIn(min = 44.dp)) } }
+@Composable fun NumberField(v: String, label: String, m: Modifier = Modifier, decimal: Boolean = false, set: (String) -> Unit) = OutlinedTextField(v, { s -> set(latin(s).filter { it.isDigit() || decimal && it == '.' }.take(6)) }, m, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number))
+private val MONTHS = listOf("জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর")
+fun nice(d: LocalDate) = "${bn(d.dayOfMonth)} ${MONTHS[d.monthValue - 1]}"
+
+/* ---------- today ---------- */
+
+private fun LazyListScope.today(day: LocalDate, back: Int, go: (Int) -> Unit, open: (Int) -> Unit) {
+    item(key = "today") { TodayTab(day, back, go, open) }
+}
+@Composable private fun TodayTab(date: LocalDate, back: Int, go: (Int) -> Unit, open: (Int) -> Unit) {
+    val app = LocalContext.current.app; val day = date.toString(); val s = app.store
+    val foods by remember(day) { s.foods(day) }.collectAsStateWithLifecycle(emptyList()); val d by remember(day) { s.day(day) }.collectAsStateWithLifecycle(null)
+    val sports by remember(day) { s.exercises(day) }.collectAsStateWithLifecycle(emptyList()); val walks by remember(day) { s.walks(day) }.collectAsStateWithLifecycle(emptyList())
+    val kg = app.prefs.kg; val goal = app.prefs.goal; val eaten = foods.sumOf { it.kcal }
+    val stepBurn = if (kg > 0) stepKcal(d?.steps ?: 0, walks.sumOf { it.meters }, kg) else 0
+    val burned = walks.sumOf { it.kcal }.roundToInt() + sports.sumOf { it.kcal } + stepBurn
+    var sport by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Big(when (back) { 0 -> "আজ"; 1 -> "গতকাল"; else -> "${bn(back)} দিন আগে" }); Soft(nice(date)) }
+            IconButton({ go(back + 1) }, enabled = back < 30) { Icon(Icons.Outlined.ChevronLeft, "আগের দিন") }
+            IconButton({ go(back - 1) }, enabled = back > 0) { Icon(Icons.Outlined.ChevronRight, "পরের দিন") }
+        }
+        if (kg <= 0) Leaf("আগে আপনার ওজন দিন", Icons.Outlined.MonitorWeight) { Soft("ওজন ছাড়া হাঁটা ও ব্যায়ামের ক্যালরি হিসাব করা যায় না।"); Button({ open(3) }) { Text("সেটিংসে যান") } }
+        Card(Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), CardDefaults.cardColors(Cloth, Color.White)) {
+            Column(Modifier.padding(18.dp), Arrangement.spacedBy(8.dp)) {
+                Text("খাবার থেকে পেয়েছেন", fontSize = 15.sp); Text("${bn(eaten)} ক্যালরি", fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 42.sp)
+                if (goal > 0) { LinearProgressIndicator({ min(1f, eaten / goal.toFloat()) }, Modifier.fillMaxWidth().height(8.dp), Color.White, Color.White.copy(alpha = .3f), drawStopIndicator = {}); Text(if (eaten <= goal) "লক্ষ্য ${bn(goal)}, বাকি ${bn(goal - eaten)}" else "লক্ষ্য ${bn(goal)}, ${bn(eaten - goal)} বেশি", fontSize = 15.sp) }
+                Text("খরচ করেছেন প্রায় ${bn(burned)} ক্যালরি", fontSize = 15.sp)
+            }
+        }
+        Leaf("খাবার", Icons.Outlined.Restaurant, { TextButton({ open(1) }) { Text("যোগ করুন") } }) {
+            if (foods.isEmpty()) Soft("এখনো কিছু যোগ করা হয়নি।")
+            MEALS.forEach { m -> foods.filter { it.meal == m }.takeIf { it.isNotEmpty() }?.let { l ->
+                Row { Text(m, Modifier.weight(1f), MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold); Text("${bn(l.sumOf { it.kcal })} ক্যালরি", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
+                l.forEach { f -> Line(f.name, f.qty, bn(f.kcal)) { app.change(day) { dropFood(f.id) } } } } }
+            if (foods.isNotEmpty()) Soft("প্রোটিন ${bn(foods.sumOf { it.protein }.roundToInt())} গ্রাম · কার্ব ${bn(foods.sumOf { it.carbs }.roundToInt())} গ্রাম · ফ্যাট ${bn(foods.sumOf { it.fat }.roundToInt())} গ্রাম")
+        }
+        Leaf("পানি", Icons.Outlined.WaterDrop) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Big("${bn(d?.water ?: 0)} গ্লাস"); Soft("লক্ষ্য ${bn(app.prefs.glasses)} গ্লাস") }
+                OutlinedIconButton({ app.change(day) { water(day, -1) } }, enabled = (d?.water ?: 0) > 0, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Remove, "এক গ্লাস কমান") }
+                Spacer(Modifier.width(10.dp)); FilledIconButton({ app.change(day) { water(day, 1) } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Add, "এক গ্লাস পানি") }
+            }
+        }
+        Leaf("ঘুম", Icons.Outlined.Bedtime) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Big(if ((d?.sleep ?: 0) == 0) "লেখা হয়নি" else hours(d!!.sleep)); Soft("গত রাতে কতক্ষণ") }
+                OutlinedIconButton({ app.change(day) { sleep(day, -30) } }, enabled = (d?.sleep ?: 0) > 0, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Remove, "আধা ঘণ্টা কমান") }
+                Spacer(Modifier.width(10.dp)); FilledIconButton({ app.change(day) { sleep(day, if ((d?.sleep ?: 0) == 0) 420 else 30) } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Add, "আধা ঘণ্টা বাড়ান") }
+            }
+        }
+        Leaf("হাঁটা ও ব্যায়াম", Icons.Outlined.FitnessCenter, { TextButton({ sport = true }) { Text("ব্যায়াম যোগ") } }) {
+            if (app.prefs.countSteps || (d?.steps ?: 0) > 0) Line("${bn(d?.steps ?: 0)} কদম", "সারাদিনের মোট", if (stepBurn > 0) "+${bn(stepBurn)}" else "")
+            walks.forEach { Line("হাঁটা ${km(it.meters)}", hours((it.seconds / 60).toInt()), bn(it.kcal.roundToInt())) { app.change(day) { dropWalk(it.id); dropPoints(it.id) } } }
+            sports.forEach { e -> Line(e.name, hours(e.min), bn(e.kcal)) { app.change(day) { dropExercise(e.id) } } }
+            if (walks.isEmpty() && sports.isEmpty()) Soft("হাঁটা মাপতে নিচে “হাঁটা” চাপুন।")
+        }
+    }
+    if (sport) SportDialog(kg, { sport = false }) { n, m, k -> sport = false; app.change(day) { addExercise(Exercise(day = day, name = n, min = m, kcal = k)) } }
+}
+private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.5, "কড়া" to 7.0)
+@Composable private fun SportDialog(kg: Double, close: () -> Unit, add: (String, Int, Int) -> Unit) {
+    var name by remember { mutableStateOf("") }; var min by remember { mutableStateOf("") }; var effort by remember { mutableStateOf("মাঝারি") }
+    val m = min.toIntOrNull() ?: 0; val k = kcal(EFFORT.first { it.first == effort }.second, kg, m * 60.0).roundToInt()
+    AlertDialog(close, title = { Text("ব্যায়াম যোগ") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(name, { name = it }, label = { Text("কী করেছেন") }, singleLine = true); NumberField(min, "কত মিনিট") { min = it }
+        Choice(EFFORT.map { it.first }, effort) { effort = it }; Soft("হালকা: সহজে কথা বলা যায়। মাঝারি: শ্বাস দ্রুত হয়। কড়া: কথা বলতে কষ্ট হয়."); if (kg > 0 && m > 0) Text("প্রায় ${bn(k)} ক্যালরি", fontWeight = FontWeight.Bold)
+    } }, confirmButton = { TextButton({ add(name.trim().ifBlank { "ব্যায়াম" }, min(m, 1440), k) }, enabled = m > 0) { Text("যোগ করুন") } }, dismissButton = { TextButton(close) { Text("বাতিল") } })
+}
+
+/* ---------- food ---------- */
+
+@Composable private fun FoodTab(date: LocalDate, back: Int, say: (String) -> Unit, done: () -> Unit) {
+    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val day = date.toString(); val paired by app.prefs.paired.collectAsState()
+    val recent by remember { app.store.recent() }.collectAsStateWithLifecycle(emptyList())
+    var meal by rememberSaveable { mutableStateOf(LocalTime.now().hour.let { MEALS[if (it in 4..10) 0 else if (it in 11..15) 1 else if (it in 16..18) 2 else 3] }) }
+    var text by rememberSaveable { mutableStateOf("") }; var asked by remember { mutableStateOf("") }; var items by remember { mutableStateOf<List<Item>>(emptyList()) }; var busy by remember { mutableStateOf(false) }; var problem by remember { mutableStateOf("") }; var remembered by remember { mutableStateOf(false) }
+    var own by remember { mutableStateOf(false) }
+    fun ask(fresh: Boolean) {
+        val t = text.trim(); if (t.isEmpty()) { problem = "কী খেয়েছেন লিখুন।"; return }
+        busy = true; problem = ""
+        scope.launch {
+            try {
+                val old = if (fresh) null else app.store.known(foodKey(t)); remembered = old != null
+                val pair = app.prefs.pair
+                items = old?.let { readItems(it.items) } ?: Khata(pair ?: throw KhataError("app_unknown")).food(t); asked = t
+            } catch (e: Exception) { problem = e.message ?: "হিসাব করা যায়নি।" } finally { busy = false }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column { Big("খাবার যোগ"); Soft(if (back == 0) "আজকের হিসাবে যাবে" else "${nice(date)}-এর হিসাবে যাবে") }
+        Choice(MEALS, meal) { meal = it }
+        OutlinedTextField(text, { text = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("কী খেয়েছেন") }, placeholder = { Text("২টা রুটি, ১টা ডিম ভাজি, ১ কাপ দুধ চা") }, minLines = 3)
+        if (!paired) Soft("ক্যালরি হিসাবের জন্য আগে সেটিংস থেকে খাতার সাথে যুক্ত করুন। নিজে লিখে এখনই যোগ করা যাবে।")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ ask(false) }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && paired) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("ক্যালরি হিসাব করুন") }
+            OutlinedButton({ own = true }, Modifier.heightIn(min = 48.dp)) { Text("নিজে লিখুন") }
+        }
+        if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error, fontSize = 15.sp)
+        if (items.isNotEmpty()) Leaf("মিলিয়ে দেখুন") {
+            items.forEachIndexed { i, x -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(x.name, fontSize = 16.sp); Soft(x.qty) }
+                NumberField(if (x.kcal == 0) "" else x.kcal.toString(), "ক্যালরি", Modifier.width(110.dp)) { v -> items = items.toMutableList().also { it[i] = x.copy(kcal = min(v.toIntOrNull() ?: 0, 9999)) } }
+                IconButton({ items = items.filterIndexed { n, _ -> n != i } }) { Icon(Icons.Outlined.Close, "${x.name} বাদ দিন", Modifier.size(18.dp)) }
+            } }
+            Text("মোট ${bn(items.sumOf { it.kcal })} ক্যালরি", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Soft(if (remembered) "আগেরবারের সেভ করা হিসাব।" else "এটা আনুমানিক। ভুল মনে হলে সংখ্যাটা বদলে নিন।")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ val l = items; val t = asked; val m = meal
+                    app.change(day) { addFood(l.map { Food(day = day, meal = m, name = it.name, qty = it.qty, kcal = it.kcal, protein = it.protein, carbs = it.carbs, fat = it.fat) }); remember(Known(foodKey(t), t, writeItems(l), System.currentTimeMillis())) }
+                    items = emptyList(); text = ""; say("$m-এর খাবারে যোগ হয়েছে"); done() }, Modifier.weight(1f)) { Text("যোগ করুন") }
+                if (remembered && paired) OutlinedButton({ ask(true) }, enabled = !busy) { Text("নতুন হিসাব") }
+            }
+        }
+        if (recent.isNotEmpty() && items.isEmpty()) Leaf("আগে যা খেয়েছেন", Icons.Outlined.History) {
+            recent.forEach { k -> Row(Modifier.fillMaxWidth().clickable { text = k.text; items = readItems(k.items); asked = k.text; remembered = true }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(k.text, Modifier.weight(1f), fontSize = 16.sp); Text(bn(readItems(k.items).sumOf { it.kcal }), fontWeight = FontWeight.SemiBold)
+                IconButton({ app.scope.launch { app.store.forget(k.key) } }) { Icon(Icons.Outlined.Close, "${k.text} ভুলে যান", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) } } }
+        }
+    }
+    if (own) {
+        var n by remember { mutableStateOf(text.trim()) }; var k by remember { mutableStateOf("") }
+        AlertDialog({ own = false }, title = { Text("নিজে লিখুন") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { OutlinedTextField(n, { n = it }, label = { Text("খাবার") }); NumberField(k, "ক্যালরি") { k = it } } },
+            confirmButton = { TextButton({ own = false; val c = min(k.toInt(), 9999); val name = n.trim(); val m = meal; app.change(day) { addFood(listOf(Food(day = day, meal = m, name = name, qty = "", kcal = c, protein = 0.0, carbs = 0.0, fat = 0.0))); remember(Known(foodKey(name), name, writeItems(listOf(Item(name, "", c, 0.0, 0.0, 0.0))), System.currentTimeMillis())) }; text = ""; say("$m-এর খাবারে যোগ হয়েছে"); done() }, enabled = n.isNotBlank() && (k.toIntOrNull() ?: 0) > 0) { Text("যোগ করুন") } }, dismissButton = { TextButton({ own = false }) { Text("বাতিল") } })
+    }
+}
+
+/* ---------- walk ---------- */
+
+@Composable private fun WalkTab(say: (String) -> Unit) {
+    val ctx = LocalContext.current; val app = ctx.app; val live by WalkService.live.collectAsState(); val old by remember { app.store.lastWalks() }.collectAsStateWithLifecycle(emptyList())
+    var shown by remember { mutableStateOf<Walk?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (ctx.can(Manifest.permission.ACCESS_FINE_LOCATION)) WalkService.start(ctx) else say("হাঁটা মাপতে লোকেশনের অনুমতি লাগবে। “Precise” আর “While using the app” দিন।")
+    }
+    fun start() {
+        if (app.prefs.kg <= 0) { say("আগে সেটিংসে আপনার ওজন দিন।"); return }
+        if (ctx.can(Manifest.permission.ACCESS_FINE_LOCATION)) WalkService.start(ctx)
+        else ask.launch(listOfNotNull(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray())
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Big("হাঁটা")
+        val l = live
+        if (l == null) Leaf { Soft("বাইরে বেরিয়ে শুরু চাপুন, তারপর ফোন পকেটে রাখতে পারেন। স্ক্রিন বন্ধ থাকলেও মাপতে থাকবে।"); Button({ start() }, Modifier.fillMaxWidth().height(60.dp)) { Text("হাঁটা শুরু", fontSize = 20.sp) } }
+        else {
+            val now by produceState(System.currentTimeMillis(), l.start) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
+            Leaf {
+                if (l.gpsOff) Text("ফোনের লোকেশন বন্ধ। ওপর থেকে টেনে Location চালু করুন।", color = MaterialTheme.colorScheme.error) else if (!l.fixed) Soft("GPS খুঁজছে। খোলা আকাশের নিচে এক মিনিটের মতো লাগতে পারে।")
+                Text(km(l.meters), fontSize = 44.sp, fontWeight = FontWeight.Bold, lineHeight = 54.sp)
+                Row { listOf("সময়" to clock(max(0, now - l.start) / 1000), "গতি" to bn("%.1f".format(java.util.Locale.US, l.speed * 3.6)) + " কিমি/ঘ", "ক্যালরি" to bn(l.kcal.roundToInt())).forEach { (a, b) -> Column(Modifier.weight(1f)) { Soft(a); Text(b, fontSize = 19.sp, fontWeight = FontWeight.Bold) } } }
+                if (l.walk > 0) Route(l.walk)
+                Button({ WalkService.stop(ctx); say(if (l.meters < 20) "২০ মিটারের কম হাঁটা রাখা হয়নি।" else "হাঁটা সেভ হয়েছে") }, Modifier.fillMaxWidth().height(60.dp)) { Text("হাঁটা শেষ", fontSize = 20.sp) }
+            }
+        }
+        if (old.isNotEmpty()) Leaf("আগের হাঁটা", Icons.Outlined.History) { old.forEach { w -> Row(Modifier.fillMaxWidth().clickable { shown = w }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(km(w.meters), fontSize = 16.sp); Soft("${nice(LocalDate.parse(w.day))} · ${hours((w.seconds / 60).toInt())}") }; Text("${bn(w.kcal.roundToInt())} ক্যালরি", fontWeight = FontWeight.SemiBold) } } }
+    }
+    shown?.let { w -> AlertDialog({ shown = null }, title = { Text(km(w.meters)) }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Route(w.id); Soft("${nice(LocalDate.parse(w.day))} · হাঁটার সময় ${hours((w.seconds / 60).toInt())} · গড় ${bn("%.1f".format(java.util.Locale.US, if (w.seconds > 0) w.meters / w.seconds * 3.6 else 0.0))} কিমি/ঘণ্টা"); Soft("হাঁটার পথ শুধু এই ফোনেই থাকে।") } }, confirmButton = { TextButton({ shown = null }) { Text("বন্ধ করুন") } }) }
+}
+/** The shape of the route, north up, without any map service. */
+@Composable private fun Route(walk: Long) {
+    val app = LocalContext.current.app; val pts by remember(walk) { app.store.points(walk) }.collectAsStateWithLifecycle(emptyList()); val c = MaterialTheme.colorScheme.primary; val end = MaterialTheme.colorScheme.tertiary
+    if (pts.size < 3) return
+    Canvas(Modifier.fillMaxWidth().height(170.dp).background(MaterialTheme.colorScheme.background, RoundedCornerShape(8.dp)).padding(14.dp).semantics { contentDescription = "হাঁটার পথ" }) {
+        val lat0 = pts.minOf { it.lat }; val lat1 = pts.maxOf { it.lat }; val lon0 = pts.minOf { it.lon }; val lon1 = pts.maxOf { it.lon }; val sq = cos(Math.toRadians(lat0))
+        val w = (lon1 - lon0) * sq; val h = lat1 - lat0; val k = min(if (w > 0) size.width / w else Double.MAX_VALUE, if (h > 0) size.height / h else Double.MAX_VALUE).let { if (it == Double.MAX_VALUE) 1.0 else it }
+        fun at(p: Point) = Offset(((p.lon - lon0) * sq * k + (size.width - w * k) / 2).toFloat(), ((lat1 - p.lat) * k + (size.height - h * k) / 2).toFloat())
+        val path = Path().apply { pts.forEachIndexed { i, p -> val o = at(p); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
+        drawPath(path, c, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)); drawCircle(end, 6.dp.toPx(), at(pts.first())); drawCircle(c, 6.dp.toPx(), at(pts.last()))
+    }
+}
+
+/* ---------- settings ---------- */
+
+@Composable private fun SettingsTab(say: (String) -> Unit) {
+    val ctx = LocalContext.current; val app = ctx.app; val p = app.prefs; val paired by p.paired.collectAsState(); val problem by p.problem.collectAsState(); val waiting by remember { app.store.waiting() }.collectAsStateWithLifecycle(0)
+    var kg by remember { mutableStateOf(if (p.kg > 0) "%.1f".format(java.util.Locale.US, p.kg).removeSuffix(".0") else "") }; var goal by remember { mutableStateOf(if (p.goal > 0) p.goal.toString() else "") }; var glasses by remember { mutableStateOf(p.glasses.toString()) }
+    var steps by remember { mutableStateOf(p.countSteps) }; var code by remember { mutableStateOf("") }; var cut by remember { mutableStateOf(false) }
+    fun turnSteps(on: Boolean) { p.countSteps = on; steps = on; if (on) StepService.start(ctx) else StepService.stop(ctx) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (ctx.canCountSteps) turnSteps(true) else say("কদম গুনতে Physical activity-র অনুমতি লাগবে।") }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Big("সেটিংস")
+        Leaf("আপনার মাপ", Icons.Outlined.MonitorWeight) {
+            NumberField(kg, "ওজন, কেজি", Modifier.fillMaxWidth(), true) { kg = it }; NumberField(goal, "দিনে কত ক্যালরি খেতে চান (না দিলেও চলে)", Modifier.fillMaxWidth()) { goal = it }; NumberField(glasses, "দিনে কত গ্লাস পানি", Modifier.fillMaxWidth()) { glasses = it }
+            Button({ val w = kg.toDoubleOrNull() ?: 0.0; if (w !in 25.0..300.0) say("ওজনটা কেজিতে ঠিক করে লিখুন।") else { p.kg = w; p.goal = min(goal.toIntOrNull() ?: 0, 9999); p.glasses = (glasses.toIntOrNull() ?: 8).coerceIn(1, 30); app.change(LocalDate.now().toString()) {}; say("সেভ হয়েছে") } }) { Text("সেভ করুন") }
+        }
+        Leaf("আমার খাতা", Icons.Outlined.MenuBook) {
+            if (paired) {
+                Text(if (problem.isNotEmpty()) problem else if (waiting > 0) "${bn(waiting)} দিনের হিসাব পাঠানো বাকি" else "যুক্ত আছে, সব হিসাব পাঠানো হয়েছে", color = if (problem.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button({ app.sync(); say("পাঠানো হচ্ছে") }) { Text("এখনই পাঠান") }; OutlinedButton({ cut = true }) { Text("সংযোগ কাটুন") } }
+            } else {
+                Soft("এই ফোনেই খাতা খুলে সেটিংস → ক্যালরি অ্যাপ → “এই ফোন যুক্ত করুন” চাপুন। কাজ না হলে সেখানকার কোডটা কপি করে এখানে বসান।")
+                OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("সংযোগের কোড") }, singleLine = true)
+                Button({ readCode(code)?.let { offered.value = it; code = "" } ?: say("কোডটা ঠিক নয়। খাতা থেকে আবার কপি করুন।") }, enabled = code.isNotBlank()) { Text("যুক্ত করুন") }
+            }
+        }
+        Leaf("সারাদিনের কদম", Icons.AutoMirrored.Outlined.DirectionsWalk, { if (StepService.has(ctx)) Switch(steps, { on -> if (!on) turnSteps(false) else if (ctx.canCountSteps) turnSteps(true) else ask.launch(listOfNotNull(Manifest.permission.ACTIVITY_RECOGNITION, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray()) }, Modifier.semantics { contentDescription = "সারাদিনের কদম গুনুন" }) }) {
+            Soft(if (StepService.has(ctx)) "হাঁটা শুরু না চাপলেও সারাদিনের কদম গোনা হবে। চালু থাকলে একটা ছোট নোটিফিকেশন থাকে।" else "এই ফোনে কদম গোনার সেন্সর নেই। “হাঁটা” থেকে GPS দিয়ে মাপা যাবে।")
+        }
+        Leaf("ফোন অ্যাপ বন্ধ করে দিলে", Icons.Outlined.BatteryFull) {
+            Soft("স্ক্রিন বন্ধ করলে হাঁটা মাপা থেমে গেলে নিচের বোতাম চেপে Battery → Unrestricted বেছে দিন।")
+            OutlinedButton({ ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) }) { Text("অ্যাপের সেটিং খুলুন") }
+        }
+        Soft("সংস্করণ ${bn(ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "")}। ক্যালরির সব হিসাব আনুমানিক, চিকিৎসার পরামর্শ নয়।")
+    }
+    if (cut) AlertDialog({ cut = false }, title = { Text("সংযোগ কাটবেন?") }, text = { Text("ফোনের হিসাব ফোনেই থাকবে, নতুন হিসাব খাতায় যাবে না। খাতার সেটিংস থেকেও এই ফোনটা সরিয়ে দিন।") }, confirmButton = { TextButton({ cut = false; p.pair = null }) { Text("সংযোগ কাটুন") } }, dismissButton = { TextButton({ cut = false }) { Text("না, থাক") } })
 }

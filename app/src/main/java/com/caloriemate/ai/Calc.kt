@@ -1,0 +1,85 @@
+package com.caloriemate.ai
+
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.math.*
+
+/** Energy cost of walking by speed, 2024 Adult Compendium of Physical Activities (level, firm ground). */
+fun walkMet(kmh: Double): Double = when {
+    kmh < 3.2 -> 2.3
+    kmh < 4.0 -> 2.8
+    kmh < 4.5 -> 3.0
+    kmh < 5.6 -> 3.8
+    kmh < 6.4 -> 4.8
+    kmh < 7.2 -> 5.5
+    kmh < 8.0 -> 7.0
+    else -> 8.5
+}
+fun kcal(met: Double, kg: Double, seconds: Double) = met * kg * seconds / 3600
+
+/** Steps taken outside recorded walks, at about 0.7 m a step and an easy 4 km/h. */
+fun stepKcal(steps: Int, walkedMeters: Double, kg: Double): Int {
+    val meters = max(0.0, steps * 0.7 - walkedMeters)
+    return kcal(2.8, kg, meters / (4000.0 / 3600)).roundToInt()
+}
+
+fun metersBetween(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
+    val dLat = Math.toRadians(bLat - aLat); val dLon = Math.toRadians(bLon - aLon)
+    val h = sin(dLat / 2).pow(2) + cos(Math.toRadians(aLat)) * cos(Math.toRadians(bLat)) * sin(dLon / 2).pow(2)
+    return 2 * 6371000 * asin(min(1.0, sqrt(h)))
+}
+
+/** Turns noisy GPS fixes into distance, moving time and calories. Standing still and jumps add nothing. */
+class Tracker(private val kg: Double) {
+    data class Fix(val lat: Double, val lon: Double, val at: Long)
+    var meters = 0.0; private set
+    var movingSeconds = 0.0; private set
+    var burned = 0.0; private set
+    var speed = 0.0; private set // smoothed, m/s
+    private var last: Fix? = null
+    private var jumps = 0
+
+    /** @return true when the point belongs to the route. */
+    fun add(lat: Double, lon: Double, accuracy: Float, at: Long): Boolean {
+        if (accuracy > 30f) return false
+        val now = Fix(lat, lon, at)
+        val from = last ?: run { last = now; return true }
+        val dt = (at - from.at) / 1000.0
+        if (dt <= 0) return false
+        val d = metersBetween(from.lat, from.lon, lat, lon); val v = d / dt
+        if (v > 7) { if (++jumps >= 4) { last = now; jumps = 0 }; return false }
+        jumps = 0
+        if (d < max(4.0, min(accuracy, 15f) * 0.6)) { if (dt > 12) speed = 0.0; return false }
+        last = now
+        if (v < 0.35) { speed = 0.0; return false } // drift while standing
+        speed = if (speed == 0.0) v else speed * 0.7 + v * 0.3
+        meters += d; movingSeconds += dt; burned += kcal(walkMet(speed * 3.6), kg, dt)
+        return true
+    }
+}
+
+/** What the khata's connect screen hands over: address, this phone's token and the key only the two share. */
+data class Pair(val url: String, val id: String, val token: String, val key: String)
+
+object Seal {
+    private val rnd = java.security.SecureRandom()
+    /** AES-256-GCM. The phone's id and the date are bound in, so a day cannot be passed off as another. */
+    fun lock(key: String, id: String, day: String, text: String): kotlin.Pair<String, String> {
+        val iv = ByteArray(12).also(rnd::nextBytes)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(Base64.getDecoder().decode(key), "AES"), GCMParameterSpec(128, iv))
+        c.updateAAD("$id|$day".toByteArray())
+        val e = Base64.getEncoder()
+        return e.encodeToString(iv) to e.encodeToString(c.doFinal(text.toByteArray()))
+    }
+}
+
+private val digits = "০১২৩৪৫৬৭৮৯"
+fun bn(v: Any) = v.toString().map { if (it in '0'..'9') digits[it - '0'] else it }.joinToString("")
+fun latin(s: String) = s.map { val i = digits.indexOf(it); if (i >= 0) '0' + i else it }.joinToString("")
+fun foodKey(s: String) = latin(s.lowercase()).replace(Regex("[\\s,।.]+"), " ").trim()
+fun hours(min: Int) = listOfNotNull(if (min >= 60) "${bn(min / 60)} ঘণ্টা" else null, if (min % 60 > 0 || min == 0) "${bn(min % 60)} মিনিট" else null).joinToString(" ")
+fun km(m: Double) = bn("%.2f".format(java.util.Locale.US, m / 1000)) + " কিমি"
+fun clock(s: Long) = bn(if (s >= 3600) "%d:%02d:%02d".format(java.util.Locale.US, s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(java.util.Locale.US, s / 60, s % 60))

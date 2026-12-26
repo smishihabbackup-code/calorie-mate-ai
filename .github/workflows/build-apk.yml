@@ -2,45 +2,57 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-
-      - name: Unpack source zip (first run only)
-        run: |
-          if [ -f CalorieMateAI-source.zip ]; then
-            unzip -q CalorieMateAI-source.zip -d "$RUNNER_TEMP/src"
-            cp -r "$RUNNER_TEMP/src/CalorieMateAI/." .
-            rm CalorieMateAI-source.zip
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -m "Unpack project source"
-            git push
-          fi
-
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.10.2'
-
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - uses: actions/upload-artifact@v5
+      - name: Unit tests and release APK (unsigned)
+        run: gradle testReleaseUnitTest assembleRelease --no-daemon 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p out; cp app/build/outputs/apk/release/*.apk out/app-unsigned.apk || true
+          cp "$(ls -d $ANDROID_HOME/build-tools/3* | tail -1)/lib/apksigner.jar" out/ || true
+          tail -c 60000 build.log > out/build.log
+      # The same APK the owner gets, on an Android 12 phone, with a throwaway signature.
+      - name: Sign for the test phone
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/3* | tail -1)
+          keytool -genkeypair -keystore t.jks -storepass testtest -alias t -keyalg RSA -validity 30 -dname CN=test
+          $BT/zipalign -f -p 4 out/app-unsigned.apk t.apk; $BT/apksigner sign --ks t.jks --ks-pass pass:testtest t.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; pip install --quiet cryptography
+      - name: Try it on Android 12
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: CalorieMateAI-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          api-level: 31
+          arch: x86_64
+          target: google_apis
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: python3 ci/phone.py t.apk out
+      - name: Publish results to the ci-output branch
+        if: always()
+        run: |
+          rm -f out/app-debug.apk; cd out; git init -q -b ci-output; git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Build ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-output

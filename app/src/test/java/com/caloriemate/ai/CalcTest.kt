@@ -1,0 +1,35 @@
+package com.caloriemate.ai
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.Base64
+import java.util.Random
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+class CalcTest {
+    private val perMeter = 1 / 111195.0
+    @Test fun steadyWalk() { // 30 min at 5 km/h with 4 m of noise
+        val t = Tracker(70.0); val r = Random(1); var at = 0L; var m = 0.0
+        while (at <= 1800_000) { t.add(23.0 + (m + r.nextGaussian() * 1.5) * perMeter, 90.0 + r.nextGaussian() * 1.5 * perMeter, 8f, at); at += 2000; m += 5000.0 / 1800 * 1 }
+        assertEquals(2500.0, t.meters, 200.0); assertEquals(1800.0, t.movingSeconds, 60.0); assertEquals(133.0, t.burned, 16.0)
+    }
+    @Test fun standingStillIsNotAWalk() {
+        val t = Tracker(70.0); val r = Random(2)
+        for (i in 0..900) t.add(23.0 + r.nextGaussian() * 2 * perMeter, 90.0 + r.nextGaussian() * 2 * perMeter, 12f, i * 2000L)
+        assertTrue("drift ${t.meters}", t.meters < 60)
+    }
+    @Test fun jumpsAndPoorFixesIgnored() {
+        val t = Tracker(70.0)
+        t.add(23.0, 90.0, 5f, 0); assertFalse(t.add(23.01, 90.0, 5f, 2000)); assertFalse(t.add(23.0001, 90.0, 80f, 9000)); assertEquals(0.0, t.meters, 0.0)
+    }
+    @Test fun metGrowsWithSpeed() { var last = 0.0; for (v in 1..9) { assertTrue(walkMet(v.toDouble()) >= last); last = walkMet(v.toDouble()) }; assertEquals(3.8, walkMet(5.0), 0.0) }
+    @Test fun walkedStepsCountOnce() { assertEquals(0, stepKcal(1000, 700.0, 70.0)); assertTrue(stepKcal(5000, 700.0, 70.0) > 100) }
+    @Test fun boxOpensOnlyForItsDay() {
+        val key = Base64.getEncoder().encodeToString(ByteArray(32) { 7 }); val (iv, ct) = Seal.lock(key, "app1", "2026-01-02", "ভাত")
+        fun open(aad: String): String { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(2, SecretKeySpec(ByteArray(32) { 7 }, "AES"), GCMParameterSpec(128, Base64.getDecoder().decode(iv))); c.updateAAD(aad.toByteArray()); return String(c.doFinal(Base64.getDecoder().decode(ct))) }
+        assertEquals("ভাত", open("app1|2026-01-02")); assertThrows(Exception::class.java) { open("app1|2026-01-03") }
+    }
+    @Test fun bengali() { assertEquals("২ রুটি", bn("2 রুটি")); assertEquals(foodKey("২টা  রুটি, ডিম"), foodKey("2টা রুটি ডিম।")); assertEquals("৭ ঘণ্টা ৩০ মিনিট", hours(450)); assertEquals("০ মিনিট", hours(0)) }
+}
