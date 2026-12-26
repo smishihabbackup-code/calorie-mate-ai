@@ -74,11 +74,21 @@ abstract class Db : RoomDatabase() { abstract fun store(): Store }
 /** Settings. The pairing secret is wrapped with a key that never leaves the phone's keystore. */
 class Prefs(ctx: Context) {
     private val p = ctx.getSharedPreferences("khata", Context.MODE_PRIVATE)
-    var kg: Double get() = p.getFloat("kg", 0f).toDouble() set(v) = p.edit().putFloat("kg", v.toFloat()).apply()
-    var goal: Int get() = p.getInt("goal", 0) set(v) = p.edit().putInt("goal", v).apply()
-    var glasses: Int get() = p.getInt("glasses", 8) set(v) = p.edit().putInt("glasses", v).apply()
-    var countSteps: Boolean get() = p.getBoolean("steps", false) set(v) = p.edit().putBoolean("steps", v).apply()
-    var lastRaw: Long get() = p.getLong("raw", -1) set(v) = p.edit().putLong("raw", v).apply()
+    var kg: Double
+        get() = p.getFloat("kg", 0f).toDouble()
+        set(v) = p.edit().putFloat("kg", v.toFloat()).apply()
+    var goal: Int
+        get() = p.getInt("goal", 0)
+        set(v) = p.edit().putInt("goal", v).apply()
+    var glasses: Int
+        get() = p.getInt("glasses", 8)
+        set(v) = p.edit().putInt("glasses", v).apply()
+    var countSteps: Boolean
+        get() = p.getBoolean("steps", false)
+        set(v) = p.edit().putBoolean("steps", v).apply()
+    var lastRaw: Long
+        get() = p.getLong("raw", -1)
+        set(v) = p.edit().putLong("raw", v).apply()
     val paired = MutableStateFlow(pair != null)
     /** Last sync problem, in the owner's words; empty when fine. */
     val problem = MutableStateFlow("")

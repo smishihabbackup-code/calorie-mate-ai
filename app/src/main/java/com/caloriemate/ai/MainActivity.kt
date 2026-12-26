@@ -142,7 +142,7 @@ private fun LazyListScope.today(day: LocalDate, back: Int, go: (Int) -> Unit, op
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(8.dp)) {
                 Text("খাবার থেকে পেয়েছেন", fontSize = 15.sp); Text("${bn(eaten)} ক্যালরি", fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 42.sp)
                 if (goal > 0) { LinearProgressIndicator({ min(1f, eaten / goal.toFloat()) }, Modifier.fillMaxWidth().height(8.dp), Color.White, Color.White.copy(alpha = .3f), drawStopIndicator = {}); Text(if (eaten <= goal) "লক্ষ্য ${bn(goal)}, বাকি ${bn(goal - eaten)}" else "লক্ষ্য ${bn(goal)}, ${bn(eaten - goal)} বেশি", fontSize = 15.sp) }
-                Text("খরচ করেছেন প্রায় ${bn(burned)} ক্যালরি", fontSize = 15.sp)
+                Text("হাঁটা ও ব্যায়ামে খরচ প্রায় ${bn(burned)} ক্যালরি", fontSize = 15.sp)
             }
         }
         Leaf("খাবার", Icons.Outlined.Restaurant, { TextButton({ open(1) }) { Text("যোগ করুন") } }) {
