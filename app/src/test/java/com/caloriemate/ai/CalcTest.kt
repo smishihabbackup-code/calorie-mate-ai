@@ -35,5 +35,13 @@ class CalcTest {
         fun open(aad: String): String { val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(2, SecretKeySpec(ByteArray(32) { 7 }, "AES"), GCMParameterSpec(128, Base64.getDecoder().decode(iv))); c.updateAAD(aad.toByteArray()); return String(c.doFinal(Base64.getDecoder().decode(ct))) }
         assertEquals("ভাত", open("app1|2026-01-02")); assertThrows(Exception::class.java) { open("app1|2026-01-03") }
     }
+    @Test fun whatADayLacks() {
+        assertEquals(listOf("সকাল", "দুপুর", "রাত", "পানি", "ঘুম"), missing(emptySet(), 0, 0)); assertEquals(listOf("দুপুর", "ঘুম"), missing(setOf("সকাল", "রাত"), 3, 0))
+        assertEquals(emptyList<String>(), missing(setOf("সকাল", "দুপুর", "রাত"), 1, 30))
+    }
+    @Test fun asksAtHalfPastEleven() {
+        fun next(s: String) = nextAsk(java.time.LocalDateTime.parse(s)).toString()
+        assertEquals("2026-12-31T23:30", next("2026-12-31T08:00")); assertEquals("2027-01-01T23:30", next("2026-12-31T23:30")); assertEquals("2027-01-01T23:30", next("2027-01-01T00:10"))
+    }
     @Test fun bengali() { assertEquals("২ রুটি", bn("2 রুটি")); assertEquals(foodKey("২টা  রুটি, ডিম"), foodKey("2টা রুটি ডিম।")); assertEquals("৭ ঘণ্টা ৩০ মিনিট", hours(450)); assertEquals("০ মিনিট", hours(0)) }
 }

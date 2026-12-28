@@ -13,8 +13,8 @@ android {
         applicationId = "com.caloriemate.daily"
         minSdk = 27
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.0"
+        versionCode = 2
+        versionName = "2.1"
         resourceConfigurations += listOf("en", "bn")
     }
     buildTypes {

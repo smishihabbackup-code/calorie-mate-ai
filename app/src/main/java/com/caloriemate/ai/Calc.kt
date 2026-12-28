@@ -89,6 +89,14 @@ object Seal {
     }
 }
 
+/** What a day still lacks. The afternoon meal is optional, so it is never asked for. */
+fun missing(meals: Set<String>, water: Int, sleep: Int): List<String> =
+    listOf("সকাল", "দুপুর", "রাত").filter { it !in meals } + listOfNotNull(if (water == 0) "পানি" else null, if (sleep == 0) "ঘুম" else null)
+fun missingName(m: String) = when (m) { "সকাল" -> "সকালের খাবার"; "দুপুর" -> "দুপুরের খাবার"; "রাত" -> "রাতের খাবার"; else -> m }
+val ASK_AT: java.time.LocalTime = java.time.LocalTime.of(23, 30)
+/** The next half past eleven at night that is still ahead. */
+fun nextAsk(now: java.time.LocalDateTime): java.time.LocalDateTime = now.toLocalDate().atTime(ASK_AT).let { if (it.isAfter(now)) it else it.plusDays(1) }
+
 private val digits = "০১২৩৪৫৬৭৮৯"
 fun bn(v: Any) = v.toString().map { if (it in '0'..'9') digits[it - '0'] else it }.joinToString("")
 fun latin(s: String) = s.map { val i = digits.indexOf(it); if (i >= 0) '0' + i else it }.joinToString("")

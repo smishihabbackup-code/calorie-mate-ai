@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,12 +39,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -59,6 +60,11 @@ private val Cloth = Color(0xFFA61C28)
 
 /** A pairing code that came in through a link and waits for the owner's yes. */
 private val offered = MutableStateFlow<Pair?>(null)
+/** The day on screen; null follows today. */
+private val picked = MutableStateFlow<String?>(null)
+private val fromNote = MutableStateFlow(false)
+private var seen: LocalDate = LocalDate.now()
+private const val OLDEST = 365L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,16 +75,27 @@ class MainActivity : ComponentActivity() {
         setContent { MaterialTheme(if (isSystemInDarkTheme()) Dark else Light) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Main() } } }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
-    override fun onStart() { super.onStart(); StepService.start(this); app.sync() }
-    private fun take(i: Intent?) { i?.data?.takeIf { it.scheme == "caloriemate" }?.getQueryParameter("c")?.let { offered.value = readCode(it) } }
+    override fun onStart() {
+        super.onStart(); StepService.start(this); app.sync()
+        // Coming back on another day starts at today, so nothing lands on an old day by accident.
+        if (seen != LocalDate.now()) { seen = LocalDate.now(); picked.value = null }
+    }
+    private fun take(i: Intent?) {
+        if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        i.getStringExtra(Reminder.DAY)?.let { picked.value = it; seen = LocalDate.now(); fromNote.value = true }
+        i.data?.takeIf { it.scheme == "caloriemate" }?.getQueryParameter("c")?.let { offered.value = readCode(it) }
+    }
 }
 
 @Composable fun Main() {
     val ctx = LocalContext.current; val app = ctx.app; val scope = rememberCoroutineScope(); val bar = remember { SnackbarHostState() }; val focus = LocalFocusManager.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val today by produceState(LocalDate.now()) { while (true) { delay(20_000); value = LocalDate.now() } }
-    var back by rememberSaveable { mutableIntStateOf(0) } // days before today
-    val day = today.minusDays(back.toLong())
+    val today by produceState(LocalDate.now()) { while (true) { delay(2_000); value = LocalDate.now() } }
+    val chosen by picked.collectAsState(); val day = chosen?.let(LocalDate::parse) ?: today; val back = ChronoUnit.DAYS.between(day, today).toInt() // days before today
+    val go: (LocalDate) -> Unit = { picked.value = if (it >= LocalDate.now()) null else it.toString() }
+    var want by remember { mutableStateOf<String?>(null) } // the meal a "still missing" button asked for
+    val noted by fromNote.collectAsState()
+    LaunchedEffect(noted) { if (noted) { tab = 0; fromNote.value = false } }
     val say: (String) -> Unit = { scope.launch { bar.currentSnackbarData?.dismiss(); bar.showSnackbar(it) } }
     val offer by offered.collectAsState()
     offer?.let { p ->
@@ -88,13 +105,13 @@ class MainActivity : ComponentActivity() {
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(bar) }, bottomBar = {
         NavigationBar(containerColor = Cloth) {
             listOf("আজ" to Icons.Outlined.Today, "খাবার" to Icons.Outlined.Restaurant, "হাঁটা" to Icons.AutoMirrored.Outlined.DirectionsWalk, "সেটিংস" to Icons.Outlined.Settings).forEachIndexed { i, (t, ic) ->
-                NavigationBarItem(tab == i, { tab = i }, { Icon(ic, null) }, label = { Text(t, fontSize = 14.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Cloth, indicatorColor = Color.White, selectedTextColor = Color.White, unselectedIconColor = Color.White, unselectedTextColor = Color.White))
+                NavigationBarItem(tab == i, { tab = i; want = null; if (i == 0) picked.value = null }, { Icon(ic, null) }, label = { Text(t, fontSize = 14.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Cloth, indicatorColor = Color.White, selectedTextColor = Color.White, unselectedIconColor = Color.White, unselectedTextColor = Color.White))
             }
         }
     }) { pad ->
         LaunchedEffect(tab) { focus.clearFocus() }
         key(tab) { LazyColumn(Modifier.padding(pad).fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (tab) { 0 -> today(day, back, { back = it }, { tab = it }); 1 -> item(key = "food") { FoodTab(day, back, say) { tab = 0 } }; 2 -> item(key = "walk") { WalkTab(say) }; else -> item(key = "set") { SettingsTab(say) } }
+            when (tab) { 0 -> item(key = "today") { TodayTab(day, back, go) { t, m -> want = m; tab = t } }; 1 -> item(key = "food") { FoodTab(day, back, go, want, say) { want = null; tab = 0 } }; 2 -> item(key = "walk") { WalkTab(say) }; else -> item(key = "set") { SettingsTab(say) } }
         } }
     }
 }
@@ -120,26 +137,46 @@ private fun connect(app: App, p: Pair, say: (String) -> Unit) { app.scope.launch
 private val MONTHS = listOf("জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর")
 fun nice(d: LocalDate) = "${bn(d.dayOfMonth)} ${MONTHS[d.monthValue - 1]}"
 
+private const val DAY_MS = 86_400_000L
+/** The day everything below belongs to: one step with the arrows, any day through the calendar. */
+@OptIn(ExperimentalMaterial3Api::class) @Composable private fun DayBar(date: LocalDate, back: Int, go: (LocalDate) -> Unit) {
+    var cal by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(onClickLabel = "তারিখ বাছুন") { cal = true }, verticalAlignment = Alignment.CenterVertically) {
+            Column { Big(when (back) { 0 -> "আজ"; 1 -> "গতকাল"; else -> "${bn(back)} দিন আগে" }); Soft(nice(date)) }
+            Spacer(Modifier.width(12.dp)); Icon(Icons.Outlined.CalendarMonth, "তারিখ বাছুন", tint = MaterialTheme.colorScheme.primary)
+        }
+        IconButton({ go(date.minusDays(1)) }, enabled = back < OLDEST) { Icon(Icons.Outlined.ChevronLeft, "আগের দিন") }
+        IconButton({ go(date.plusDays(1)) }, enabled = back > 0) { Icon(Icons.Outlined.ChevronRight, "পরের দিন") }
+    }
+    if (cal) {
+        val last = date.plusDays(back.toLong()); val first = last.minusDays(OLDEST)
+        val st = rememberDatePickerState(date.toEpochDay() * DAY_MS, yearRange = first.year..last.year, selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / DAY_MS in first.toEpochDay()..last.toEpochDay()
+            override fun isSelectableYear(year: Int) = year in first.year..last.year
+        })
+        DatePickerDialog({ cal = false }, confirmButton = { TextButton({ cal = false; st.selectedDateMillis?.let { go(LocalDate.ofEpochDay(it / DAY_MS)) } }) { Text("এই দিন") } }, dismissButton = { TextButton({ cal = false }) { Text("বাতিল") } }) { DatePicker(st, title = null, showModeToggle = false) }
+    }
+}
+
 /* ---------- today ---------- */
 
-private fun LazyListScope.today(day: LocalDate, back: Int, go: (Int) -> Unit, open: (Int) -> Unit) {
-    item(key = "today") { TodayTab(day, back, go, open) }
-}
-@Composable private fun TodayTab(date: LocalDate, back: Int, go: (Int) -> Unit, open: (Int) -> Unit) {
+@Composable private fun TodayTab(date: LocalDate, back: Int, go: (LocalDate) -> Unit, open: (Int, String?) -> Unit) {
     val app = LocalContext.current.app; val day = date.toString(); val s = app.store
-    val foods by remember(day) { s.foods(day) }.collectAsStateWithLifecycle(emptyList()); val d by remember(day) { s.day(day) }.collectAsStateWithLifecycle(null)
+    val loaded by remember(day) { s.foods(day) }.collectAsStateWithLifecycle(null); val foods = loaded.orEmpty(); val d by remember(day) { s.day(day) }.collectAsStateWithLifecycle(null)
     val sports by remember(day) { s.exercises(day) }.collectAsStateWithLifecycle(emptyList()); val walks by remember(day) { s.walks(day) }.collectAsStateWithLifecycle(emptyList())
     val kg = app.prefs.kg; val goal = app.prefs.goal; val eaten = foods.sumOf { it.kcal }
     val stepBurn = if (kg > 0) stepKcal(d?.steps ?: 0, walks.sumOf { it.meters }, kg) else 0
     val burned = walks.sumOf { it.kcal }.roundToInt() + sports.sumOf { it.kcal } + stepBurn
     var sport by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Big(when (back) { 0 -> "আজ"; 1 -> "গতকাল"; else -> "${bn(back)} দিন আগে" }); Soft(nice(date)) }
-            IconButton({ go(back + 1) }, enabled = back < 30) { Icon(Icons.Outlined.ChevronLeft, "আগের দিন") }
-            IconButton({ go(back - 1) }, enabled = back > 0) { Icon(Icons.Outlined.ChevronRight, "পরের দিন") }
+        DayBar(date, back, go)
+        val left = missing(foods.map { it.meal }.toSet(), d?.water ?: 0, d?.sleep ?: 0)
+        if (loaded != null && left.isNotEmpty() && (back > 0 || LocalTime.now().hour >= 21)) Leaf("এখনো বাকি", Icons.Outlined.EditCalendar) {
+            left.filter { it in MEALS }.forEach { m -> OutlinedButton({ open(1, m) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("${missingName(m)} লিখুন") } }
+            left.filter { it !in MEALS }.takeIf { it.isNotEmpty() }?.let { Soft("${it.joinToString(" ও ")} লেখা হয়নি। একটু নিচে লিখতে পারবেন।") }
         }
-        if (kg <= 0) Leaf("আগে আপনার ওজন দিন", Icons.Outlined.MonitorWeight) { Soft("ওজন ছাড়া হাঁটা ও ব্যায়ামের ক্যালরি হিসাব করা যায় না।"); Button({ open(3) }) { Text("সেটিংসে যান") } }
+        if (kg <= 0) Leaf("আগে আপনার ওজন দিন", Icons.Outlined.MonitorWeight) { Soft("ওজন ছাড়া হাঁটা ও ব্যায়ামের ক্যালরি হিসাব করা যায় না।"); Button({ open(3, null) }) { Text("সেটিংসে যান") } }
         Card(Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), CardDefaults.cardColors(Cloth, Color.White)) {
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(8.dp)) {
                 Text("খাবার থেকে পেয়েছেন", fontSize = 15.sp); Text("${bn(eaten)} ক্যালরি", fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 42.sp)
@@ -147,7 +184,7 @@ private fun LazyListScope.today(day: LocalDate, back: Int, go: (Int) -> Unit, op
                 Text("হাঁটা ও ব্যায়ামে খরচ প্রায় ${bn(burned)} ক্যালরি", fontSize = 15.sp)
             }
         }
-        Leaf("খাবার", Icons.Outlined.Restaurant, { TextButton({ open(1) }) { Text("যোগ করুন") } }) {
+        Leaf("খাবার", Icons.Outlined.Restaurant, { TextButton({ open(1, null) }) { Text("যোগ করুন") } }) {
             if (foods.isEmpty()) Soft("এখনো কিছু যোগ করা হয়নি।")
             MEALS.forEach { m -> foods.filter { it.meal == m }.takeIf { it.isNotEmpty() }?.let { l ->
                 Row { Text(m, Modifier.weight(1f), MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold); Text("${bn(l.sumOf { it.kcal })} ক্যালরি", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
@@ -163,7 +200,7 @@ private fun LazyListScope.today(day: LocalDate, back: Int, go: (Int) -> Unit, op
         }
         Leaf("ঘুম", Icons.Outlined.Bedtime) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Big(if ((d?.sleep ?: 0) == 0) "লেখা হয়নি" else hours(d!!.sleep)); Soft("গত রাতে কতক্ষণ") }
+                Column(Modifier.weight(1f)) { Big(if ((d?.sleep ?: 0) == 0) "লেখা হয়নি" else hours(d!!.sleep)); Soft(if (back == 0) "গত রাতে কতক্ষণ" else "এর আগের রাতে কতক্ষণ") }
                 OutlinedIconButton({ app.change(day) { sleep(day, -30) } }, enabled = (d?.sleep ?: 0) > 0, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Remove, "আধা ঘণ্টা কমান") }
                 Spacer(Modifier.width(10.dp)); FilledIconButton({ app.change(day) { sleep(day, if ((d?.sleep ?: 0) == 0) 420 else 30) } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Add, "আধা ঘণ্টা বাড়ান") }
             }
@@ -172,7 +209,7 @@ private fun LazyListScope.today(day: LocalDate, back: Int, go: (Int) -> Unit, op
             if (app.prefs.countSteps || (d?.steps ?: 0) > 0) Line("${bn(d?.steps ?: 0)} কদম", "সারাদিনের মোট", if (stepBurn > 0) "+${bn(stepBurn)}" else "")
             walks.forEach { Line("হাঁটা ${km(it.meters)}", hours((it.seconds / 60).toInt()), bn(it.kcal.roundToInt())) { app.change(day) { dropWalk(it.id); dropPoints(it.id) } } }
             sports.forEach { e -> Line(e.name, hours(e.min), bn(e.kcal)) { app.change(day) { dropExercise(e.id) } } }
-            if (walks.isEmpty() && sports.isEmpty()) Soft("হাঁটা মাপতে নিচে “হাঁটা” চাপুন।")
+            if (walks.isEmpty() && sports.isEmpty()) Soft(if (back == 0) "হাঁটা মাপতে নিচে “হাঁটা” চাপুন।" else "সেদিনের হাঁটাও “ব্যায়াম যোগ” থেকে লিখতে পারেন।")
         }
     }
     if (sport) SportDialog(kg, { sport = false }) { n, m, k -> sport = false; app.change(day) { addExercise(Exercise(day = day, name = n, min = m, kcal = k)) } }
@@ -189,12 +226,14 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
 
 /* ---------- food ---------- */
 
-@Composable private fun FoodTab(date: LocalDate, back: Int, say: (String) -> Unit, done: () -> Unit) {
+@Composable private fun FoodTab(date: LocalDate, back: Int, go: (LocalDate) -> Unit, want: String?, say: (String) -> Unit, done: () -> Unit) {
     val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val day = date.toString(); val paired by app.prefs.paired.collectAsState()
     val recent by remember { app.store.recent() }.collectAsStateWithLifecycle(emptyList())
-    var meal by rememberSaveable { mutableStateOf(LocalTime.now().hour.let { MEALS[if (it in 4..10) 0 else if (it in 11..15) 1 else if (it in 16..18) 2 else 3] }) }
+    var meal by rememberSaveable { mutableStateOf(want ?: LocalTime.now().hour.let { MEALS[if (it in 4..10) 0 else if (it in 11..15) 1 else if (it in 16..18) 2 else 3] }) }
     var text by rememberSaveable { mutableStateOf("") }; var asked by remember { mutableStateOf("") }; var items by remember { mutableStateOf<List<Item>>(emptyList()) }; var busy by remember { mutableStateOf(false) }; var problem by remember { mutableStateOf("") }; var remembered by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf(false) }
+    // The clock says nothing about an earlier day, so start at its first empty meal.
+    LaunchedEffect(day) { if (want == null && back > 0) missing(app.store.foodList(day).map { it.meal }.toSet(), 1, 1).firstOrNull()?.let { meal = it } }
     val focus = LocalFocusManager.current
     fun ask(fresh: Boolean) {
         focus.clearFocus()
@@ -209,7 +248,8 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column { Big("খাবার যোগ"); Soft(if (back == 0) "আজকের হিসাবে যাবে" else "${nice(date)}-এর হিসাবে যাবে") }
+        DayBar(date, back, go)
+        Soft(if (back == 0) "খাবার আজকের হিসাবে যাবে" else "খাবার ${nice(date)}-এর হিসাবে যাবে")
         Choice(MEALS, meal) { meal = it }
         OutlinedTextField(text, { text = it.take(400) }, Modifier.fillMaxWidth(), label = { Text("কী খেয়েছেন") }, placeholder = { Text("২টা রুটি, ১টা ডিম ভাজি, ১ কাপ দুধ চা") }, minLines = 3)
         if (!paired) Soft("ক্যালরি হিসাবের জন্য আগে সেটিংস থেকে খাতার সাথে যুক্ত করুন। নিজে লিখে এখনই যোগ করা যাবে।")
@@ -299,6 +339,11 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
     val focus = LocalFocusManager.current
     fun turnSteps(on: Boolean) { p.countSteps = on; steps = on; if (on) StepService.start(ctx) else StepService.stop(ctx) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (ctx.canCountSteps) turnSteps(true) else say("কদম গুনতে Physical activity-র অনুমতি লাগবে।") }
+    var remind by remember { mutableStateOf(p.remind) }; var allowed by remember { mutableStateOf(Reminder.allowed(ctx)) }
+    LifecycleResumeEffect(Unit) { allowed = Reminder.allowed(ctx); onPauseOrDispose {} }
+    fun turnRemind(on: Boolean) { p.remind = on; remind = on; Reminder.plan(ctx) }
+    fun openNotes() = ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+    val askNote = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = Reminder.allowed(ctx); if (allowed) turnRemind(true) else openNotes() }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Big("সেটিংস")
         Leaf("আপনার মাপ", Icons.Outlined.MonitorWeight) {
@@ -318,8 +363,12 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
         Leaf("সারাদিনের কদম", Icons.AutoMirrored.Outlined.DirectionsWalk, { if (StepService.has(ctx)) Switch(steps, { on -> if (!on) turnSteps(false) else if (ctx.canCountSteps) turnSteps(true) else ask.launch(listOfNotNull(Manifest.permission.ACTIVITY_RECOGNITION, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray()) }, Modifier.semantics { contentDescription = "সারাদিনের কদম গুনুন" }) }) {
             Soft(if (StepService.has(ctx)) "হাঁটা শুরু না চাপলেও সারাদিনের কদম গোনা হবে। চালু থাকলে একটা ছোট নোটিফিকেশন থাকে।" else "এই ফোনে কদম গোনার সেন্সর নেই। “হাঁটা” থেকে GPS দিয়ে মাপা যাবে।")
         }
+        Leaf("রাতে মনে করানো", Icons.Outlined.Notifications, { Switch(remind && allowed, { on -> if (!on) turnRemind(false) else if (allowed) turnRemind(true) else if (Build.VERSION.SDK_INT >= 33) askNote.launch(Manifest.permission.POST_NOTIFICATIONS) else { turnRemind(true); openNotes() } }, Modifier.semantics { contentDescription = "রাতে মনে করান" }) }) {
+            Soft("দিনের কোনো খাবার, পানি বা ঘুম লেখা বাকি থাকলে রাত সাড়ে ১১টায় নোটিফিকেশন আসবে। সব লেখা থাকলে আসবে না।")
+            if (remind && !allowed) { Text("ফোনে এই অ্যাপের নোটিফিকেশন বন্ধ আছে।", color = MaterialTheme.colorScheme.error, fontSize = 15.sp); OutlinedButton({ openNotes() }) { Text("নোটিফিকেশন চালু করুন") } }
+        }
         Leaf("ফোন অ্যাপ বন্ধ করে দিলে", Icons.Outlined.BatteryFull) {
-            Soft("স্ক্রিন বন্ধ করলে হাঁটা মাপা থেমে গেলে নিচের বোতাম চেপে Battery → Unrestricted বেছে দিন।")
+            Soft("স্ক্রিন বন্ধ করলে হাঁটা মাপা থেমে গেলে, বা রাতের নোটিফিকেশন না এলে, নিচের বোতাম চেপে Battery → Unrestricted বেছে দিন।")
             OutlinedButton({ ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) }) { Text("অ্যাপের সেটিং খুলুন") }
         }
         Soft("সংস্করণ ${bn(ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "")}। ক্যালরির সব হিসাব আনুমানিক, চিকিৎসার পরামর্শ নয়।")

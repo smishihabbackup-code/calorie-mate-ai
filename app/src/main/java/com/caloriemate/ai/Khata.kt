@@ -27,7 +27,9 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
-            NotificationChannel("walk", "হাঁটা চলছে", NotificationManager.IMPORTANCE_LOW), NotificationChannel("steps", "সারাদিনের কদম", NotificationManager.IMPORTANCE_MIN)))
+            NotificationChannel("walk", "হাঁটা চলছে", NotificationManager.IMPORTANCE_LOW), NotificationChannel("steps", "সারাদিনের কদম", NotificationManager.IMPORTANCE_MIN),
+            NotificationChannel("remind", "রাতের মনে করানো", NotificationManager.IMPORTANCE_DEFAULT)))
+        Reminder.plan(this)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS).setConstraints(online).build())
     }
     /** Changes a day and sends it a little later, so ten taps make one upload. */

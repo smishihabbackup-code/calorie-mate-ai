@@ -5,6 +5,7 @@ An Android app, in Bengali, for one day at a glance: food and calories, water, s
 - **Food**: write what you ate; your own server asks an AI for the calories. You can correct every number, and a meal seen before needs no second request.
 - **Walks**: distance, speed and calories from GPS, also with the screen off. The route never leaves the phone.
 - **Steps**: optional all-day count with the phone's step sensor.
+- **Missed days**: pick any date of the past year and fill it in. At 23:30 a notification names what the day still lacks.
 - **Sync**: each day is encrypted on the phone (AES-256-GCM) and sent to the owner's own notebook server. Without a connection it waits on the phone.
 
 The app holds no server address, account or API key. All of that comes from a pairing code made by the owner's server.

@@ -1,6 +1,7 @@
 package com.caloriemate.ai
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -124,4 +125,40 @@ class StepService : Service(), SensorEventListener {
         fun stop(c: Context) { c.stopService(Intent(c, StepService::class.java)); c.app.prefs.lastRaw = -1 }
     }
 }
-class BootReceiver : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = StepService.start(c) }
+/** Also hears clock and time zone changes, because the nightly alarm is set for a moment, not for a wall clock. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) { Reminder.plan(c); if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) StepService.start(c) }
+}
+
+/** Asks at 23:30 about whatever the day still lacks. Silent when nothing is missing. */
+class Reminder : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val app = c.app; val day = i.getStringExtra(DAY) ?: return; plan(c)
+        if (!app.prefs.remind) return
+        val wait = goAsync()
+        app.scope.launch {
+            try {
+                val d = app.store.dayNow(day); val left = missing(app.store.foodList(day).map { it.meal }.toSet(), d?.water ?: 0, d?.sleep ?: 0)
+                if (left.isNotEmpty()) show(c, day, left.joinToString(", ") { missingName(it) })
+            } finally { wait.finish() }
+        }
+    }
+    private fun show(c: Context, day: String, left: String) {
+        val open = PendingIntent.getActivity(c, 3, Intent(c, MainActivity::class.java).putExtra(DAY, day), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = "$left। চাপলে লিখতে পারবেন।"
+        c.getSystemService(android.app.NotificationManager::class.java).notify(3, NotificationCompat.Builder(c, "remind").setSmallIcon(R.drawable.ic_note).setColor(0xFFA61C28.toInt())
+            .setContentTitle("আজকের হিসাবে বাকি আছে").setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
+    }
+    companion object {
+        const val DAY = "day"
+        fun plan(c: Context) {
+            val at = nextAsk(java.time.LocalDateTime.now()); val m = c.getSystemService(AlarmManager::class.java)
+            val go = PendingIntent.getBroadcast(c, 3, Intent(c, Reminder::class.java).putExtra(DAY, at.toLocalDate().toString()), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            if (!c.app.prefs.remind) { m.cancel(go); return }
+            val ms = at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            // Without the exact-alarm right the system may be some minutes late, which still does the job.
+            if (Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms()) m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, go) else m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, go)
+        }
+        fun allowed(c: Context) = androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()
+    }
+}

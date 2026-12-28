@@ -86,6 +86,9 @@ class Prefs(ctx: Context) {
     var countSteps: Boolean
         get() = p.getBoolean("steps", false)
         set(v) = p.edit().putBoolean("steps", v).apply()
+    var remind: Boolean
+        get() = p.getBoolean("remind", true)
+        set(v) = p.edit().putBoolean("remind", v).apply()
     var lastRaw: Long
         get() = p.getLong("raw", -1)
         set(v) = p.edit().putLong("raw", v).apply()

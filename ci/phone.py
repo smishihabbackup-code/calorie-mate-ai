@@ -77,8 +77,27 @@ def main():
         if find('Allow', exact=True): tap('Allow', exact=True)
         time.sleep(2); s = sh('dumpsys activity services com.caloriemate.daily'); assert 'StepService' in s and 'isForeground=true' in s, s[:800]; ok('all-day step counter runs')
     else: say('  --  this emulator has no step sensor')
+    # The nightly question: half a minute before 23:30, then opened after midnight, still about the day that asked
+    import datetime as dt
+    adb('root'); time.sleep(4); adb('wait-for-device'); adb('reverse', 'tcp:8099', 'tcp:8099'); sh('settings put global auto_time 0')
+    def clock(day, hms): ms = int(sh(f"date -d '{day}T{hms}' +%s").strip()) * 1000; say('set clock', sh(f'cmd alarm set-time {ms}').strip(), sh('date').strip())
+    clock(today, '23:29:30'); note = lambda: re.search(r'আজকের হিসাবে বাকি আছে', sh('dumpsys notification --noredact')) is not None
+    time.sleep(8); assert not note(), 'asked too early'
+    until(note, 'the 23:30 notification', 90); say(sh('date').strip()); x = re.search(r'android.text=.*?\((.*?)\)\n', sh("dumpsys notification --noredact | grep -A60 'channel=remind'")); say(x and x[1]); ok('asks at 23:30')
+    morrow = str(dt.date.fromisoformat(today) + dt.timedelta(1)); clock(morrow, '00:05:00')
+    sh('cmd statusbar expand-notifications'); time.sleep(2); shot('13-note'); tap('আজকের হিসাবে বাকি আছে'); wait('গতকাল'); wait('এখনো বাকি'); shot('14-missed'); ok('opens the day that asked, also after midnight')
+    had = {f['meal'] for f in days[today]['food']}; lack = next(m for m in ('সকাল', 'দুপুর', 'রাত') if m not in had); name = {'সকাল': 'সকালের', 'দুপুর': 'দুপুরের', 'রাত': 'রাতের'}[lack]
+    tap(name + ' খাবার লিখুন'); wait('-এর হিসাবে যাবে'); shot('15-food-missed'); tap('2 ruti 1 dim'); tap('যোগ করুন', exact=True); wait('৭০০ ক্যালরি')
+    until(lambda: {f['meal'] for f in days[today]['food']} == had | {lack}, 'missed meal sync', 90); assert morrow not in days or not days[morrow]['food']; ok('missed meal went to its own day')
+    # Any day through the calendar
+    far = dt.date.fromisoformat(today) - dt.timedelta(1); tap('তারিখ বাছুন'); time.sleep(1); shot('16-calendar')
+    if far.month != dt.date.fromisoformat(today).month: tap('Change to previous month'); time.sleep(1)
+    tap(f'{far:%B} {far.day}, {far.year}'); tap('এই দিন', exact=True); wait('২ দিন আগে'); down(); tap('আধা ঘণ্টা বাড়ান'); until(lambda: days[str(far)]['sleep'] == 420, 'old day sync', 90); ok('sleep of an earlier day through the calendar')
+    tap('সেটিংস', exact=True, nth=-1); down(); down(); wait('রাতে মনে করান'); shot('17-remind'); tap('রাতে মনে করান', exact=True); time.sleep(1); assert 'Reminder' not in sh("dumpsys alarm | grep -A3 'RTC_WAKEUP.*com.caloriemate.daily'"), 'alarm stayed'; tap('রাতে মনে করান', exact=True); time.sleep(1)
+    assert 'com.caloriemate.ai.Reminder' in sh('dumpsys alarm'); tap('আজ', exact=True, nth=-1); wait('আজ', exact=True); ok('the question can be switched off and on')
+    clock(today, '20:00:00'); time.sleep(1)
     sh('cmd uimode night yes'); time.sleep(2); tap('আজ', exact=True, nth=-1); shot('11-dark'); sh('settings put system font_scale 1.3'); time.sleep(2); shot('12-large')
-    sh('am force-stop com.caloriemate.daily'); sh('am start -W -n com.caloriemate.daily/com.caloriemate.ai.MainActivity'); wait('৩৫০ ক্যালরি'); ok('everything still there after a restart')
+    sh('am force-stop com.caloriemate.daily'); sh('am start -W -n com.caloriemate.daily/com.caloriemate.ai.MainActivity'); wait('৭০০ ক্যালরি'); ok('everything still there after a restart')
     crash = adb('logcat', '-d', '-b', 'crash'); assert 'com.caloriemate' not in crash, crash[-3000:]; say('ALL PASSED')
 try: main()
 except BaseException as e:
