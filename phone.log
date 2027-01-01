@@ -1,0 +1,44 @@
+Serving...
+Performing Incremental Install
+Success
+Install command complete in 1552 ms
+
+total 64
+-rw-rw-rw- 1 u0_a145 u0_a145 u:object_r:app_data_file:s0:c145,c256,c512,c768  61440 2027-01-01 22:32 days.db
+
+Fri Jan  1 14:00:00 UTC 2027
+  ok  weight and goal
+  ok  paired through the link
+  ok  an update keeps the days of the older version
+  ok  food through the khata
+{"v": 1, "day": "2027-01-01", "water": 2, "waterGoal": 8, "sleep": 450, "steps": 0, "goal": 2000, "stepKcal": 0, "food": [{"meal": "দুপুর", "name": "রুটি", "qty": "২টা", "kcal": 240, "protein": 7.5, "carbs": 46, "fat": 3}, {"meal": "দুপুর", "name": "ডিম ভাজি", "qty": "১টা", "kcal": 110, "protein": 6.5, "carbs": 1, "fat": 9}], "exercise": [{"name": "ব্যায়াম", "min": 20, "kcal": 105}], "walks": []}
+  ok  the day arrived, encrypted
+  ok  known food needs no request
+screen mWakefulness=Asleep
+walked for 96 s
+{'start': '14:01', 'sec': 88, 'm': 115, 'kcal': 6}
+  ok  walk measured with the screen off; route stays on the phone
+  --  this emulator has no step sensor
+set clock  Fri Jan  1 23:29:30 UTC 2027
+Fri Jan  1 23:30:00 UTC 2027
+সকালের খাবার, রাতের খাবার। চাপলে লিখতে পারবেন।
+  ok  asks at 23:30
+set clock  Sat Jan  2 00:05:00 UTC 2027
+  ok  opens the day that asked, also after midnight
+  ok  missed meal went to its own day
+  ok  sleep of an earlier day through the calendar
+  ok  the question can be switched off and on
+set clock  Fri Jan  1 20:00:00 UTC 2027
+  ok  everything still there after a restart
+  ok  the QR on the screen can be read by a camera
+  ok  the other one's day is on the screen
+  ok  own day goes to the other, sealed for the two
+  ok  messages go both ways
+  ok  messages leave the screen after five minutes
+  ok  says when a message went unseen
+  ok  a message in the background is announced without its words
+  ok  ended by the one who invited
+  ok  the invited phone joins through the link
+  ok  calories and days work without a khata of their own
+  ok  once ended, the other one's days are gone from the phone
+ALL PASSED
