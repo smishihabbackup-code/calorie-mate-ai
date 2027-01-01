@@ -53,6 +53,6 @@ class CalcTest {
     }
     @Test fun weekNumbers() {
         assertNull(mean(listOf(0, 0))); assertEquals(1500, mean(listOf(1000, 0, 2000)))
-        assertEquals(listOf(4, 6, 10, 20, 2000, 2000, 4000, 20000), listOf(3, 5, 10, 11, 1999, 2000, 2001, 10400).map(::ceiling))
+        assertEquals(listOf(4, 6, 10, 20, 2000, 2000, 3000, 20000), listOf(3, 5, 10, 11, 1999, 2000, 2001, 10400).map(::ceiling))
     }
 }

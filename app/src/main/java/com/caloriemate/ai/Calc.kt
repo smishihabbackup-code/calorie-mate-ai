@@ -110,7 +110,7 @@ data class Sum(val eaten: Int = 0, val burned: Int = 0, val water: Int = 0, val 
 /** The mean of the days that have something written; a day left out is not a zero. */
 fun mean(l: List<Int>): Int? = l.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
 /** A round number at or above the largest bar, with a round half. */
-fun ceiling(v: Int): Int { if (v <= 4) return 4; var p = 1; while (p * 10 <= v) p *= 10; return listOf(1, 2, 4, 6, 8, 10, 20).map { it * p }.first { it >= v } }
+fun ceiling(v: Int): Int { if (v <= 4) return 4; var p = 1; while (p * 10 <= v) p *= 10; return (if (p == 1) listOf(6, 8, 10) else listOf(1, 2, 3, 4, 5, 6, 8, 10)).map { it * p }.first { it >= v } }
 const val MSG_SECONDS = 300
 
 private val digits = "০১২৩৪৫৬৭৮৯"

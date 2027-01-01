@@ -294,7 +294,7 @@ private val WEEKDAYS = listOf("সোম", "মঙ্গল", "বুধ", "ব�
         Compare(names, listOf("মোট হাঁটা" to sides.map { s -> s.sumOf { it.meters }.let { if (it == 0) "–" else km(it.toDouble()) } }, "মোট ব্যায়াম" to sides.map { s -> t(s.sumOf { it.sport }) }, "লেখা হয়েছে" to sides.map { s -> n(s.count { !it.empty }, " দিন") }))
         Soft(if (ago == 0) "যেদিন লেখা হয়নি সেদিন গড়ে ধরা হয়নি, আজকের দিনও না।" else "যেদিন লেখা হয়নি সেদিন গড়ে ধরা হয়নি।")
     }
-    Soft("নিচের ছবিতে কোনো দিনের ওপর চাপলে সেদিনের সংখ্যা দেখা যাবে।")
+    Soft("নিচের চার্টে কোনো দিনের ওপর চাপলে সেদিনের সংখ্যা দেখা যাবে।")
     val show: @Composable (String, (Sum) -> Int, (Int) -> String) -> Unit = { title, f, say -> Bars(title, names, days, sides.map { it.map(f) }, on, { on = it }, say) }
     show("খাবার, ক্যালরি", { it.eaten }, { bn(it) }); show("খরচ, ক্যালরি", { it.burned }, { bn(it) }); show("পানি, গ্লাস", { it.water }, { bn(it) }); show("ঘুম, ঘণ্টা", { it.sleep }, { t(it) }); show("কদম", { it.steps }, { bn(it) })
 }
@@ -308,7 +308,7 @@ private val WEEKDAYS = listOf("সোম", "মঙ্গল", "বুধ", "ব�
             names.forEachIndexed { i, x -> Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(10.dp).background(marks[i], RoundedCornerShape(2.dp))); Spacer(Modifier.width(6.dp)); Text("$x ${sides[i][on].let { if (it == 0) "–" else say(it) }}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) } }
         }
         Row {
-            Column(Modifier.height(130.dp).padding(end = 6.dp), Arrangement.SpaceBetween, Alignment.End) { listOf(top, top / 2, 0).forEach { Text(bn(if (hour) it / 60 else it), fontSize = 12.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+            Column(Modifier.height(130.dp).width(40.dp).padding(end = 6.dp), Arrangement.SpaceBetween, Alignment.End) { listOf(top, top / 2, 0).forEach { Text(bn(if (hour) it / 60 else it), fontSize = 12.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
             Canvas(Modifier.weight(1f).height(130.dp).padding(vertical = 7.dp).pointerInput(days) { detectTapGestures { pick((it.x / size.width * 7).toInt().coerceIn(0, 6)) } }.semantics { contentDescription = "$title: " + names.indices.joinToString("; ") { i -> names[i] + " " + days.indices.joinToString(", ") { d -> WEEKDAYS[days[d].dayOfWeek.value - 1] + " " + say(sides[i][d]) } } }) {
                 val slot = size.width / 7; val gap = 2.dp.toPx(); val w = min(18.dp.toPx(), (slot * .72f - gap * (sides.size - 1)) / sides.size); val all = w * sides.size + gap * (sides.size - 1); val r = 4.dp.toPx()
                 drawRect(wash, Offset(slot * on, 0f), Size(slot, size.height))
@@ -319,7 +319,7 @@ private val WEEKDAYS = listOf("সোম", "মঙ্গল", "বুধ", "ব�
                 } } }
             }
         }
-        Row(Modifier.padding(start = 30.dp)) { days.forEach { Text(WEEKDAYS[it.dayOfWeek.value - 1], Modifier.weight(1f), fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+        Row(Modifier.padding(start = 40.dp)) { days.forEach { Text(WEEKDAYS[it.dayOfWeek.value - 1], Modifier.weight(1f), fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
     }
 }
 
