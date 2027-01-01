@@ -129,7 +129,7 @@ def main():
     until(lambda: days[far20]['sleep'] == 400 and days[far20]['food'][0]['kcal'] == 333, 'days of the older version', 60); ok('an update keeps the days of the older version')
     tap('খাবার', exact=True, nth=-1); tap('কী খেয়েছেন'); sh("input text '2%sruti%s1%sdim'"); sh('input keyevent 4'); time.sleep(1); tap('ক্যালরি হিসাব করুন'); wait('মোট ৩৫০ ক্যালরি'); shot('4-food'); assert asked == ['2 ruti 1 dim'], asked
     tap('যোগ করুন', exact=True); wait('৩৫০ ক্যালরি'); ok('food through the khata')
-    tap('এক গ্লাস পানি'); tap('এক গ্লাস পানি'); down(); tap('আধা ঘণ্টা বাড়ান'); tap('আধা ঘণ্টা বাড়ান'); tap('ব্যায়াম যোগ'); tap('কত মিনিট'); sh('input text 20'); time.sleep(1); shot('5-sport'); tap('যোগ করুন', exact=True, nth=-1); wait('২০ মিনিট'); shot('6-today')
+    tap('এক গ্লাস পানি'); tap('এক গ্লাস পানি'); down(); tap('আধা ঘণ্টা বাড়ান'); tap('আধা ঘণ্টা বাড়ান'); tap('ব্যায়াম যোগ'); tap('কত মিনিট'); sh('input text 20'); time.sleep(1); shot('5-sport'); tap('যোগ করুন', exact=True, nth=-1); down(); wait('২০ মিনিট'); shot('6-today')
     today = sh('date +%Y-%m-%d').strip(); until(lambda: days[today]['exercise'], 'sync', 90); d = days[today]; say(json.dumps(d, ensure_ascii=False))
     assert d['water'] == 2 and d['sleep'] == 450 and sum(f['kcal'] for f in d['food']) == 350 and d['exercise'][0]['kcal'] == 105 and d['goal'] == 2000; ok('the day arrived, encrypted')
     tap('খাবার', exact=True, nth=-1); tap('2 ruti 1 dim'); wait('আগেরবারের সেভ করা হিসাব'); assert len(asked) == 1; ok('known food needs no request')
