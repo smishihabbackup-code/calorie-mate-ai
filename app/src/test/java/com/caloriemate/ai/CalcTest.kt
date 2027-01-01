@@ -44,4 +44,15 @@ class CalcTest {
         assertEquals("2026-12-31T23:30", next("2026-12-31T08:00")); assertEquals("2027-01-01T23:30", next("2026-12-31T23:30")); assertEquals("2027-01-01T23:30", next("2027-01-01T00:10"))
     }
     @Test fun bengali() { assertEquals("২ রুটি", bn("2 রুটি")); assertEquals(foodKey("২টা  রুটি, ডিম"), foodKey("2টা রুটি ডিম।")); assertEquals("৭ ঘণ্টা ৩০ মিনিট", hours(450)); assertEquals("০ মিনিট", hours(0)) }
+    @Test fun sealedForTheOther() {
+        val k = Seal.newKey(); val (iv, ct) = Seal.lock(k, "duo|app-1", "2026-12-01", "ভালো")
+        assertEquals("ভালো", Seal.open(k, "duo|app-1", "2026-12-01", iv, ct))
+        assertThrows(Exception::class.java) { Seal.open(k, "duo|app-2", "2026-12-01", iv, ct) }
+        assertThrows(Exception::class.java) { Seal.open(Seal.newKey(), "duo|app-1", "2026-12-01", iv, ct) }
+        assertEquals(64, Seal.hex(32).length)
+    }
+    @Test fun weekNumbers() {
+        assertNull(mean(listOf(0, 0))); assertEquals(1500, mean(listOf(1000, 0, 2000)))
+        assertEquals(listOf(4, 6, 10, 20, 2000, 2000, 4000, 20000), listOf(3, 5, 10, 11, 1999, 2000, 2001, 10400).map(::ceiling))
+    }
 }

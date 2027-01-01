@@ -56,7 +56,7 @@ private val Light = lightColorScheme(primary = Color(0xFFA61C28), onPrimary = Co
     onSurfaceVariant = Color(0xFF655A5C), surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color.White, surfaceContainerLow = Color.White, outline = Color(0xFF8C7F82), outlineVariant = Color(0xFFE0D8DA), secondaryContainer = Color(0xFFF9E9EA), onSecondaryContainer = Color(0xFFA61C28), error = Color(0xFFA61C28), tertiary = Color(0xFF1D7F4E))
 private val Dark = darkColorScheme(primary = Color(0xFFF59AA0), onPrimary = Color(0xFF3A0A0F), background = Color(0xFF141112), onBackground = Color(0xFFF1EBEC), surface = Color(0xFF141112), onSurface = Color(0xFFF1EBEC),
     onSurfaceVariant = Color(0xFFB3A6A9), surfaceContainer = Color(0xFF1F1A1C), surfaceContainerHigh = Color(0xFF1F1A1C), surfaceContainerHighest = Color(0xFF1F1A1C), surfaceContainerLow = Color(0xFF1F1A1C), outline = Color(0xFF8C7F82), outlineVariant = Color(0xFF3A3134), secondaryContainer = Color(0xFF351D21), onSecondaryContainer = Color(0xFFF59AA0), error = Color(0xFFF59AA0), tertiary = Color(0xFF4FBF86))
-private val Cloth = Color(0xFFA61C28)
+val Cloth = Color(0xFFA61C28)
 
 /** A pairing code that came in through a link and waits for the owner's yes. */
 private val offered = MutableStateFlow<Pair?>(null)
@@ -76,14 +76,16 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
     override fun onStart() {
-        super.onStart(); StepService.start(this); app.sync()
+        super.onStart(); app.duo.front = true; StepService.start(this); TalkService.start(this); app.sync()
         // Coming back on another day starts at today, so nothing lands on an old day by accident.
         if (seen != LocalDate.now()) { seen = LocalDate.now(); picked.value = null }
     }
+    override fun onStop() { app.duo.front = false; super.onStop() }
     private fun take(i: Intent?) {
         if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         i.getStringExtra(Reminder.DAY)?.let { picked.value = it; seen = LocalDate.now(); fromNote.value = true }
-        i.data?.takeIf { it.scheme == "caloriemate" }?.getQueryParameter("c")?.let { offered.value = readCode(it) }
+        if (i.hasExtra(TalkService.TALK)) openTalk.value = true
+        i.data?.takeIf { it.scheme == "caloriemate" }?.let { u -> u.getQueryParameter("c")?.let { if (u.host == "join") invited.value = it else offered.value = readCode(it) } }
     }
 }
 
@@ -96,22 +98,27 @@ class MainActivity : ComponentActivity() {
     var want by remember { mutableStateOf<String?>(null) } // the meal a "still missing" button asked for
     val noted by fromNote.collectAsState()
     LaunchedEffect(noted) { if (noted) { tab = 0; fromNote.value = false } }
+    var page by rememberSaveable { mutableStateOf(DAY) }; val unread by app.duo.unread.collectAsState(); val talk by openTalk.collectAsState(); val joined by app.prefs.joined.collectAsState()
+    LaunchedEffect(talk) { if (talk) { tab = 3; page = TALK; openTalk.value = false } }
+    DuoPulse(tab == 3 && page == TALK)
     val say: (String) -> Unit = { scope.launch { bar.currentSnackbarData?.dismiss(); bar.showSnackbar(it) } }
     val offer by offered.collectAsState()
     offer?.let { p ->
         AlertDialog({ offered.value = null }, title = { Text("খাতার সাথে যুক্ত করবেন?") }, text = { Text("প্রতিদিনের হিসাব এনক্রিপ্ট হয়ে এই ঠিকানায় যাবে:\n${p.url.substringAfter("://")}") },
             confirmButton = { TextButton({ offered.value = null; connect(app, p, say) }) { Text("যুক্ত করুন") } }, dismissButton = { TextButton({ offered.value = null }) { Text("না, থাক") } })
     }
+    JoinDialog(say) { tab = 3; page = DAY }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(bar) }, bottomBar = {
         NavigationBar(containerColor = Cloth) {
-            listOf("আজ" to Icons.Outlined.Today, "খাবার" to Icons.Outlined.Restaurant, "হাঁটা" to Icons.AutoMirrored.Outlined.DirectionsWalk, "সেটিংস" to Icons.Outlined.Settings).forEachIndexed { i, (t, ic) ->
-                NavigationBarItem(tab == i, { tab = i; want = null; if (i == 0) picked.value = null }, { Icon(ic, null) }, label = { Text(t, fontSize = 14.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Cloth, indicatorColor = Color.White, selectedTextColor = Color.White, unselectedIconColor = Color.White, unselectedTextColor = Color.White))
+            listOf("আজ" to Icons.Outlined.Today, "খাবার" to Icons.Outlined.Restaurant, "হাঁটা" to Icons.AutoMirrored.Outlined.DirectionsWalk, "আমরা" to Icons.Outlined.FavoriteBorder, "সেটিংস" to Icons.Outlined.Settings).forEachIndexed { i, (t, ic) ->
+                NavigationBarItem(tab == i, { tab = i; want = null; if (i == 0) picked.value = null }, { if (i == 3 && unread > 0) BadgedBox({ Badge(containerColor = Color.White, contentColor = Cloth) { Text(bn(unread)) } }) { Icon(ic, "নতুন মেসেজ") } else Icon(ic, null) }, label = { Text(t, fontSize = 14.sp, maxLines = 1, softWrap = false) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Cloth, indicatorColor = Color.White, selectedTextColor = Color.White, unselectedIconColor = Color.White, unselectedTextColor = Color.White))
             }
         }
     }) { pad ->
         LaunchedEffect(tab) { focus.clearFocus() }
-        key(tab) { LazyColumn(Modifier.padding(pad).fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (tab) { 0 -> item(key = "today") { TodayTab(day, back, go) { t, m -> want = m; tab = t } }; 1 -> item(key = "food") { FoodTab(day, back, go, want, say) { want = null; tab = 0 } }; 2 -> item(key = "walk") { WalkTab(say) }; else -> item(key = "set") { SettingsTab(say) } }
+        if (tab == 3 && page == TALK && joined) TalkPage(Modifier.padding(pad).consumeWindowInsets(pad).imePadding(), say) { page = it }
+        else key(tab) { LazyColumn(Modifier.padding(pad).fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (tab) { 0 -> item(key = "today") { TodayTab(day, back, go) { t, m -> want = m; tab = t } }; 1 -> item(key = "food") { FoodTab(day, back, go, want, say) { want = null; tab = 0 } }; 2 -> item(key = "walk") { WalkTab(say) }; 3 -> item(key = "us") { DuoTab(day, back, go, page, { page = it }, say) { tab = 4 } }; else -> item(key = "set") { SettingsTab(say) } }
         } }
     }
 }
@@ -139,7 +146,7 @@ fun nice(d: LocalDate) = "${bn(d.dayOfMonth)} ${MONTHS[d.monthValue - 1]}"
 
 private const val DAY_MS = 86_400_000L
 /** The day everything below belongs to: one step with the arrows, any day through the calendar. */
-@OptIn(ExperimentalMaterial3Api::class) @Composable private fun DayBar(date: LocalDate, back: Int, go: (LocalDate) -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class) @Composable fun DayBar(date: LocalDate, back: Int, go: (LocalDate) -> Unit) {
     var cal by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(onClickLabel = "তারিখ বাছুন") { cal = true }, verticalAlignment = Alignment.CenterVertically) {
@@ -176,7 +183,7 @@ private const val DAY_MS = 86_400_000L
             left.filter { it in MEALS }.forEach { m -> OutlinedButton({ open(1, m) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("${missingName(m)} লিখুন") } }
             left.filter { it !in MEALS }.takeIf { it.isNotEmpty() }?.let { Soft("${it.joinToString(" ও ")} লেখা হয়নি। একটু নিচে লিখতে পারবেন।") }
         }
-        if (kg <= 0) Leaf("আগে আপনার ওজন দিন", Icons.Outlined.MonitorWeight) { Soft("ওজন ছাড়া হাঁটা ও ব্যায়ামের ক্যালরি হিসাব করা যায় না।"); Button({ open(3, null) }) { Text("সেটিংসে যান") } }
+        if (kg <= 0) Leaf("আগে আপনার ওজন দিন", Icons.Outlined.MonitorWeight) { Soft("ওজন ছাড়া হাঁটা ও ব্যায়ামের ক্যালরি হিসাব করা যায় না।"); Button({ open(4, null) }) { Text("সেটিংসে যান") } }
         Card(Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), CardDefaults.cardColors(Cloth, Color.White)) {
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(8.dp)) {
                 Text("খাবার থেকে পেয়েছেন", fontSize = 15.sp); Text("${bn(eaten)} ক্যালরি", fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 42.sp)
@@ -227,11 +234,11 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
 /* ---------- food ---------- */
 
 @Composable private fun FoodTab(date: LocalDate, back: Int, go: (LocalDate) -> Unit, want: String?, say: (String) -> Unit, done: () -> Unit) {
-    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val day = date.toString(); val paired by app.prefs.paired.collectAsState()
+    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val day = date.toString(); val own by app.prefs.paired.collectAsState(); val ours by app.prefs.joined.collectAsState(); val paired = own || ours
     val recent by remember { app.store.recent() }.collectAsStateWithLifecycle(emptyList())
     var meal by rememberSaveable { mutableStateOf(want ?: LocalTime.now().hour.let { MEALS[if (it in 4..10) 0 else if (it in 11..15) 1 else if (it in 16..18) 2 else 3] }) }
     var text by rememberSaveable { mutableStateOf("") }; var asked by remember { mutableStateOf("") }; var items by remember { mutableStateOf<List<Item>>(emptyList()) }; var busy by remember { mutableStateOf(false) }; var problem by remember { mutableStateOf("") }; var remembered by remember { mutableStateOf(false) }
-    var own by remember { mutableStateOf(false) }
+    var byHand by remember { mutableStateOf(false) }
     // The clock says nothing about an earlier day, so start at its first empty meal.
     LaunchedEffect(day) { if (want == null && back > 0) missing(app.store.foodList(day).map { it.meal }.toSet(), 1, 1).firstOrNull()?.let { meal = it } }
     val focus = LocalFocusManager.current
@@ -242,9 +249,9 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
         scope.launch {
             try {
                 val old = if (fresh) null else app.store.known(foodKey(t)); remembered = old != null
-                val pair = app.prefs.pair
+                val pair = app.prefs.pair ?: app.prefs.duo
                 items = old?.let { readItems(it.items) } ?: Khata(pair ?: throw KhataError("app_unknown")).food(t); asked = t
-            } catch (e: Exception) { problem = e.message ?: "হিসাব করা যায়নি।" } finally { busy = false }
+            } catch (e: Exception) { problem = if (e is KhataError && e.code == "app_unknown" && app.prefs.pair == null) { app.duo.drop(); "প্রিয়জনের সাথে সংযোগ আর নেই, তাই এখন নিজে লিখে যোগ করতে হবে।" } else e.message ?: "হিসাব করা যায়নি।" } finally { busy = false }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -255,7 +262,7 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
         if (!paired) Soft("ক্যালরি হিসাবের জন্য আগে সেটিংস থেকে খাতার সাথে যুক্ত করুন। নিজে লিখে এখনই যোগ করা যাবে।")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ ask(false) }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && paired) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("ক্যালরি হিসাব করুন") }
-            OutlinedButton({ own = true }, Modifier.heightIn(min = 48.dp)) { Text("নিজে লিখুন") }
+            OutlinedButton({ byHand = true }, Modifier.heightIn(min = 48.dp)) { Text("নিজে লিখুন") }
         }
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error, fontSize = 15.sp)
         if (items.isNotEmpty()) Leaf("মিলিয়ে দেখুন") {
@@ -279,10 +286,10 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
                 IconButton({ app.scope.launch { app.store.forget(k.key) } }) { Icon(Icons.Outlined.Close, "${k.text} ভুলে যান", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) } } }
         }
     }
-    if (own) {
+    if (byHand) {
         var n by remember { mutableStateOf(text.trim()) }; var k by remember { mutableStateOf("") }
-        AlertDialog({ own = false }, title = { Text("নিজে লিখুন") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { OutlinedTextField(n, { n = it }, label = { Text("খাবার") }); NumberField(k, "ক্যালরি") { k = it } } },
-            confirmButton = { TextButton({ own = false; val c = min(k.toInt(), 9999); val name = n.trim(); val m = meal; app.change(day) { addFood(listOf(Food(day = day, meal = m, name = name, qty = "", kcal = c, protein = 0.0, carbs = 0.0, fat = 0.0))); remember(Known(foodKey(name), name, writeItems(listOf(Item(name, "", c, 0.0, 0.0, 0.0))), System.currentTimeMillis())) }; text = ""; say("$m-এর খাবারে যোগ হয়েছে"); done() }, enabled = n.isNotBlank() && (k.toIntOrNull() ?: 0) > 0) { Text("যোগ করুন") } }, dismissButton = { TextButton({ own = false }) { Text("বাতিল") } })
+        AlertDialog({ byHand = false }, title = { Text("নিজে লিখুন") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { OutlinedTextField(n, { n = it }, label = { Text("খাবার") }); NumberField(k, "ক্যালরি") { k = it } } },
+            confirmButton = { TextButton({ byHand = false; val c = min(k.toInt(), 9999); val name = n.trim(); val m = meal; app.change(day) { addFood(listOf(Food(day = day, meal = m, name = name, qty = "", kcal = c, protein = 0.0, carbs = 0.0, fat = 0.0))); remember(Known(foodKey(name), name, writeItems(listOf(Item(name, "", c, 0.0, 0.0, 0.0))), System.currentTimeMillis())) }; text = ""; say("$m-এর খাবারে যোগ হয়েছে"); done() }, enabled = n.isNotBlank() && (k.toIntOrNull() ?: 0) > 0) { Text("যোগ করুন") } }, dismissButton = { TextButton({ byHand = false }) { Text("বাতিল") } })
     }
 }
 
@@ -354,12 +361,14 @@ private val EFFORT = listOf("হালকা" to 2.5, "মাঝারি" to 4.
             if (paired) {
                 Text(if (problem.isNotEmpty()) problem else if (waiting > 0) "${bn(waiting)} দিনের হিসাব পাঠানো বাকি" else "যুক্ত আছে, সব হিসাব পাঠানো হয়েছে", color = if (problem.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button({ app.sync(); say("পাঠানো হচ্ছে") }) { Text("এখনই পাঠান") }; OutlinedButton({ cut = true }) { Text("সংযোগ কাটুন") } }
-            } else {
+            } else if (p.joined.collectAsState().value) Soft("প্রিয়জনের খাতার মাধ্যমে ক্যালরি হিসাব হয়। আলাদা করে কিছু যুক্ত করতে হবে না।")
+            else {
                 Soft("এই ফোনেই খাতা খুলে সেটিংস → ক্যালরি অ্যাপ → “অ্যাপ যুক্ত করুন” চাপুন। কাজ না হলে সেখানকার কোডটা কপি করে এখানে বসান।")
                 OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("সংযোগের কোড") }, singleLine = true)
                 Button({ readCode(code)?.let { offered.value = it; code = "" } ?: say("কোডটা ঠিক নয়। খাতা থেকে আবার কপি করুন।") }, enabled = code.isNotBlank()) { Text("যুক্ত করুন") }
             }
         }
+        DuoSettings(say)
         Leaf("সারাদিনের কদম", Icons.AutoMirrored.Outlined.DirectionsWalk, { if (StepService.has(ctx)) Switch(steps, { on -> if (!on) turnSteps(false) else if (ctx.canCountSteps) turnSteps(true) else ask.launch(listOfNotNull(Manifest.permission.ACTIVITY_RECOGNITION, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray()) }, Modifier.semantics { contentDescription = "সারাদিনের কদম গুনুন" }) }) {
             Soft(if (StepService.has(ctx)) "হাঁটা শুরু না চাপলেও সারাদিনের কদম গোনা হবে। চালু থাকলে একটা ছোট নোটিফিকেশন থাকে।" else "এই ফোনে কদম গোনার সেন্সর নেই। “হাঁটা” থেকে GPS দিয়ে মাপা যাবে।")
         }

@@ -22,13 +22,15 @@ import kotlin.math.roundToInt
 
 class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val store by lazy { Room.databaseBuilder(this, Db::class.java, "days.db").build().store() }
+    val store by lazy { Room.databaseBuilder(this, Db::class.java, "days.db").addMigrations(TO_2).build().store() }
     val prefs by lazy { Prefs(this) }
+    val duo by lazy { Duo(this) }
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel("walk", "হাঁটা চলছে", NotificationManager.IMPORTANCE_LOW), NotificationChannel("steps", "সারাদিনের কদম", NotificationManager.IMPORTANCE_MIN),
-            NotificationChannel("remind", "রাতের মনে করানো", NotificationManager.IMPORTANCE_DEFAULT)))
+            NotificationChannel("remind", "রাতের মনে করানো", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel("msg", "প্রিয়জনের মেসেজ", NotificationManager.IMPORTANCE_HIGH), NotificationChannel("listen", "মেসেজের অপেক্ষা", NotificationManager.IMPORTANCE_MIN)))
         Reminder.plan(this)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS).setConstraints(online).build())
     }
@@ -52,13 +54,17 @@ class KhataError(val code: String) : Exception(when (code) {
     "ai_limit" -> "আজ অনেকবার হিসাব চাওয়া হয়েছে। কাল আবার পারবেন, এখন নিজে লিখে যোগ করুন।"
     "ai_down" -> "DeepSeek এখন উত্তর দিচ্ছে না। একটু পরে চেষ্টা করুন বা নিজে লিখে যোগ করুন।"
     "not_food" -> "এতে কোনো খাবার পাওয়া যায়নি। খাবারের নাম আর পরিমাণ লিখুন।"
+    "duo_off" -> "দুজনের সংযোগ আর নেই।"
+    "duo_waiting" -> "অন্যজন এখনো যুক্ত হননি।"
+    "duo_taken" -> "আগের সংযোগ রয়ে গেছে। খাতার সেটিংস → ক্যালরি অ্যাপ থেকে “প্রিয়জনের ফোন” সরিয়ে আবার চেষ্টা করুন।"
+    "too_fast" -> "একটু থেমে আবার পাঠান।"
     "offline" -> "ইন্টারনেট বা খাতার সার্ভার পাওয়া যাচ্ছে না।"
     else -> "খাতার সার্ভারে সমস্যা ($code)। একটু পরে আবার চেষ্টা করুন।"
 })
 
 /** Talks to the owner's own khata. The provider key lives there, never in this app. */
 class Khata(private val p: Pair) {
-    private suspend fun call(action: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun call(action: String, body: JSONObject = JSONObject()): JSONObject = withContext(Dispatchers.IO) {
         val r = Request.Builder().url("${p.url}/api.php?a=$action").header("X-LifeOS", "1").header("Accept", "application/json")
             .post(body.put("app", p.id).put("token", p.token).toString().toRequestBody("application/json".toMediaType())).build()
         try {
@@ -77,13 +83,17 @@ class Khata(private val p: Pair) {
 
 class SyncWorker(ctx: Context, w: WorkerParameters) : CoroutineWorker(ctx, w) {
     override suspend fun doWork(): Result {
-        val app = applicationContext.app; val pair = app.prefs.pair ?: return Result.success()
+        val app = applicationContext.app; val pair = app.prefs.pair; var again = false
+        // The couple's side is its own matter: trouble with one never holds up the other.
+        try { app.duo.sync() } catch (e: KhataError) { again = true }
+        val late = if (runAttemptCount > 8) Result.failure() else Result.retry()
+        if (pair == null) return if (again) late else Result.success()
         return try {
             for (d in app.store.unsent()) { Khata(pair).put(d.day, dayJson(app.store, d, app.prefs)); app.store.sent(d.day, d.ver) }
-            app.prefs.problem.value = ""; Result.success()
+            app.prefs.problem.value = ""; if (again) late else Result.success()
         } catch (e: KhataError) {
             app.prefs.problem.value = e.message.orEmpty()
-            if (e.code == "app_unknown" || runAttemptCount > 8) Result.failure() else Result.retry()
+            if (e.code == "app_unknown" && !again) Result.failure() else late
         }
     }
 }

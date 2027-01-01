@@ -6,6 +6,8 @@ An Android app, in Bengali, for one day at a glance: food and calories, water, s
 - **Walks**: distance, speed and calories from GPS, also with the screen off. The route never leaves the phone.
 - **Steps**: optional all-day count with the phone's step sensor.
 - **Missed days**: pick any date of the past year and fill it in. At 23:30 a notification names what the day still lacks.
+- **Week**: means, totals and small charts for seven days at a time.
+- **Two people**: invite one other phone by QR or link. Each sees the other's days, and messages disappear five minutes after sending. Both are sealed with a key only the two phones hold.
 - **Sync**: each day is encrypted on the phone (AES-256-GCM) and sent to the owner's own notebook server. Without a connection it waits on the phone.
 
 The app holds no server address, account or API key. All of that comes from a pairing code made by the owner's server.

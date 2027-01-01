@@ -87,6 +87,14 @@ object Seal {
         val e = Base64.getEncoder()
         return e.encodeToString(iv) to e.encodeToString(c.doFinal(text.toByteArray()))
     }
+    fun open(key: String, id: String, day: String, iv: String, ct: String): String {
+        val d = Base64.getDecoder(); val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, SecretKeySpec(d.decode(key), "AES"), GCMParameterSpec(128, d.decode(iv)))
+        c.updateAAD("$id|$day".toByteArray())
+        return String(c.doFinal(d.decode(ct)))
+    }
+    fun newKey(): String = Base64.getEncoder().encodeToString(ByteArray(32).also(rnd::nextBytes))
+    fun hex(bytes: Int) = ByteArray(bytes).also(rnd::nextBytes).joinToString("") { "%02x".format(it) }
 }
 
 /** What a day still lacks. The afternoon meal is optional, so it is never asked for. */
@@ -96,6 +104,14 @@ fun missingName(m: String) = when (m) { "সকাল" -> "সকালের �
 val ASK_AT: java.time.LocalTime = java.time.LocalTime.of(23, 30)
 /** The next half past eleven at night that is still ahead. */
 fun nextAsk(now: java.time.LocalDateTime): java.time.LocalDateTime = now.toLocalDate().atTime(ASK_AT).let { if (it.isAfter(now)) it else it.plusDays(1) }
+
+/** One day in numbers, the same for the owner and for the other phone. */
+data class Sum(val eaten: Int = 0, val burned: Int = 0, val water: Int = 0, val sleep: Int = 0, val steps: Int = 0, val meters: Int = 0, val sport: Int = 0) { val empty get() = this == Sum() }
+/** The mean of the days that have something written; a day left out is not a zero. */
+fun mean(l: List<Int>): Int? = l.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
+/** A round number at or above the largest bar, with a round half. */
+fun ceiling(v: Int): Int { if (v <= 4) return 4; var p = 1; while (p * 10 <= v) p *= 10; return listOf(1, 2, 4, 6, 8, 10, 20).map { it * p }.first { it >= v } }
+const val MSG_SECONDS = 300
 
 private val digits = "০১২৩৪৫৬৭৮৯"
 fun bn(v: Any) = v.toString().map { if (it in '0'..'9') digits[it - '0'] else it }.joinToString("")

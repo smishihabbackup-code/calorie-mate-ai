@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDate
 
-private fun Context.note(channel: String, title: String, text: String): Notification = NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_note).setColor(0xFFA61C28.toInt())
+fun Context.note(channel: String, title: String, text: String): Notification = NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_note).setColor(0xFFA61C28.toInt())
     .setContentTitle(title).setContentText(text).setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
     .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
 fun Context.can(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
@@ -127,7 +127,7 @@ class StepService : Service(), SensorEventListener {
 }
 /** Also hears clock and time zone changes, because the nightly alarm is set for a moment, not for a wall clock. */
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { Reminder.plan(c); if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) StepService.start(c) }
+    override fun onReceive(c: Context, i: Intent) { Reminder.plan(c); if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) { StepService.start(c); TalkService.start(c) } }
 }
 
 /** Asks at 23:30 about whatever the day still lacks. Silent when nothing is missing. */
