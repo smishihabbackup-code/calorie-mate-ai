@@ -88,7 +88,7 @@ def couple(today):
     sh('settings put system font_scale 1.0'); sh('cmd uimode night no'); time.sleep(2)
     week = [str(dt.date.fromisoformat(today) - dt.timedelta(i)) for i in range(7)]
     tap('আমরা', exact=True, nth=-1); tap('সপ্তাহ', exact=True); wait('এই সপ্তাহ'); shot('20-week-alone'); tap('দিন', exact=True)
-    tap('আপনার নাম'); sh('input text Ami'); time.sleep(1); tap('আমন্ত্রণ বানান'); wait('লিংক পাঠান'); time.sleep(1); shot('21-invite')
+    tap('আপনার নাম'); sh('input text Ami'); sh('input keyevent 4'); time.sleep(1); tap('আমন্ত্রণ বানান'); wait('লিংক পাঠান'); time.sleep(1); shot('21-invite')
     link = cv2.QRCodeDetector().detectAndDecode(cv2.imread(OUT + '/21-invite.png'))[0]; assert link.startswith('http://localhost:8099/join/#CM2.'), link
     c = json.loads(base64.urlsafe_b64decode(link.split('#CM2.')[1] + '==')); key = base64.b64decode(c['k']); assert c['i'] == 'app-77aa' and c['o'] == ID and len(key) == 32; ok('the QR on the screen can be read by a camera')
     def theirs(day, o): shared['app-77aa', day] = {'day': day, 'rev': 1 + max([d['rev'] for d in shared.values()], default=0), **lock(key, 'duo|app-77aa|' + day, json.dumps({'name': 'প্রিয়া', 'v': 1, 'day': day, **o}))}
@@ -121,6 +121,7 @@ def couple(today):
     mates.pop('app-88bb'); duo.clear(); tap('আমরা', exact=True, nth=-1); wait('আমন্ত্রণ পেয়েছেন?', 60); assert not find('পরোটা'); shot('34-cut'); ok('once ended, the other one\'s days are gone from the phone')
 def main():
     say(adb('install', '-r', APK, t=180)); far20 = old_database(); adb('reverse', 'tcp:8099', 'tcp:8099'); sh('settings put secure location_mode 3')
+    sh('settings put global auto_time 0'); noon = sh('date +%Y-%m-%d').strip() + 'T14:00:00'; sh(f"cmd alarm set-time {int(sh(f'date -d {noon} +%s').strip()) * 1000}"); say(sh('date').strip()) # the page looks different late in the evening
     code = 'CM1.' + base64.urlsafe_b64encode(json.dumps({'u': 'http://localhost:8099', 'i': ID, 't': TOKEN, 'k': base64.b64encode(KEY).decode()}).encode()).decode()
     sh('am start -W -n com.caloriemate.daily/com.caloriemate.ai.MainActivity'); wait('আগে আপনার ওজন দিন'); shot('1-first')
     tap('সেটিংস', exact=True, nth=-1); tap('ওজন, কেজি'); sh('input text 70'); tap('দিনে কত ক্যালরি'); sh('input text 2000'); sh('input keyevent 4'); time.sleep(1); tap('সেভ করুন'); ok('weight and goal')
