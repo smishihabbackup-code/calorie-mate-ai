@@ -2,7 +2,6 @@
 # Starts the shrunk release build on the connected emulator and checks that the sign-in screen appears.
 set -e
 adb install -r app/build/outputs/apk/release/app-release.apk
-adb logcat -c
 adb shell am start -W -n com.arishpublications.admin/com.arish.admin.MainActivity
 for i in 1 2 3 4 5 6 7 8; do
   sleep 4
