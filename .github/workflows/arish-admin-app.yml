@@ -43,7 +43,10 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - run: gradle :app:assembleDebugAndroidTest :app:assembleDebug
+      - name: Build (release signed with a throwaway key)
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/t.jks" -alias arish -storepass throwaway -keyalg RSA -validity 1 -dname CN=test
+          ARISH_KEYSTORE="$RUNNER_TEMP/t.jks" ARISH_KEYSTORE_PASSWORD=throwaway gradle :app:assembleDebugAndroidTest :app:assembleDebug :app:assembleRelease
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -52,7 +55,9 @@ jobs:
           profile: pixel_5
           disable-animations: true
           working-directory: arish-admin-app
-          script: gradle :app:connectedDebugAndroidTest
+          script: |
+            gradle :app:connectedDebugAndroidTest
+            sh tools/release-smoke.sh
       - uses: actions/upload-artifact@v5
         if: always()
         with:
