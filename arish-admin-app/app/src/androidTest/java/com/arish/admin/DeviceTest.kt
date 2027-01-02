@@ -78,7 +78,9 @@ class DeviceTest {
         ui.onNodeWithText("কবিতা").performScrollTo().performClick(); ui.onNodeWithText("গল্প").performClick()
         ui.onNodeWithText("Images & Sample").performScrollTo().performClick()
         ui.onAllNodesWithText("Remove").assertCountEquals(2)
-        ui.onAllNodesWithText("Remove").onFirst().performScrollTo().performClick()
+        // performScrollTo would only move the sideways row of images; swipe the page itself to its end.
+        repeat(3) { ui.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() } }
+        ui.onAllNodesWithText("Remove").onFirst().assertIsDisplayed().performClick()
         ui.onNodeWithText("Keep").assertExists()
         ui.onNodeWithText("Stock quantity").performScrollTo().performTextReplacement("১৫")
         ui.onNodeWithText("Save changes").assertIsEnabled()

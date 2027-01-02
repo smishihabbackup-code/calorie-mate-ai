@@ -28,8 +28,8 @@ import java.io.File
 import java.util.Random
 
 /**
- * Dialogs are covered by DeviceTest on an emulator: under Robolectric a stock Material dialog
- * combined with a text field never reports idle.
+ * The stock dialog and the filled-in edit form are covered by DeviceTest on an emulator: under Robolectric
+ * both keep laying out and never report idle, while on real Android they settle.
  *
  * Drives the real screens against a LOCAL copy of the site. Skipped unless built with -ParishSite=http://127.0.0.1:…
  */
@@ -114,19 +114,6 @@ class AppFlowTest {
             assertEquals(12, p.stock); assertEquals("₹ 250", p.price); assertTrue(p.active)
             app.api.deleteProduct(p.id)
             ui.onNodeWithText("More").performClick(); await("Panel Transfers"); shot("7-more")
-        }
-    }
-
-    @Test fun editFormShowsCurrentImages() {
-        signIn()
-        ActivityScenario.launch(MainActivity::class.java).also { screen = it }.use {
-            await("45 orders")
-            ui.onNodeWithText("Books").performClick(); await("গল্পগুচ্ছ")
-            ui.onNodeWithText("উচ্চতর গণিত", substring = true).performClick(); await("Essentials"); shot("8-edit")
-            ui.onNodeWithText("Images & Sample").performScrollTo().performClick()
-            ui.onAllNodesWithText("Remove").assertCountEquals(2)
-            ui.onAllNodesWithText("Remove").onFirst().performScrollTo().performClick(); shot("9-gallery")
-            ui.onNodeWithText("Keep").assertExists()
         }
     }
 

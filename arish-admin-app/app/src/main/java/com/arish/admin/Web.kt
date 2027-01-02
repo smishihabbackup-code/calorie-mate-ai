@@ -97,6 +97,8 @@ fun WebScreen(vm: AdminVm, screen: Screen.Web) {
                             return try { chooser.launch(p.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.mode == FileChooserParams.MODE_OPEN_MULTIPLE)); true } catch (_: Exception) { pending = null; false }
                         }
                     }
+                    // PDFs and exports: a WebView cannot show them, the phone's browser can.
+                    setDownloadListener { url, _, _, _, _ -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
                     loadUrl(BuildConfig.SITE + "/" + screen.path)
                     view = this
                 }
